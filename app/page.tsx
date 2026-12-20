@@ -1,11 +1,11 @@
 'use client'
 
 import { useMemo, useRef, useState, type FormEvent, type PointerEvent } from 'react'
-import { Activity, Cable, Check, ChevronDown, CircleHelp, Command, Cpu, EthernetPort, Eye, FolderOpen, Gauge, Globe, Laptop, Layers3, Mail, Maximize2, Network, Plus, Radio, Router, Search, ServerCog, Settings2, ShieldCheck, Terminal, Trash2, X } from 'lucide-react'
+import { Activity, Cable, Check, ChevronDown, CircleHelp, Command, Cpu, Eye, FolderOpen, Globe, Laptop, Layers3, Maximize2, Network, Plus, Radio, Router, Search, ServerCog, Settings2, ShieldCheck, Terminal, Trash2, X } from 'lucide-react'
 
-type DeviceKind = 'Router' | 'Switch' | 'PC' | 'Server'
+type DeviceKind = 'Router' | 'Switch' | 'PC' | 'Server' | 'WLC' | 'LAP'
 type NetInterface = { name: string; ip: string; mask: string; enabled: boolean }
-type Device = { id: number; kind: DeviceKind; name: string; model: string; x: number; y: number; status: 'On' | 'Off'; hostname: string; interfaces: NetInterface[] }
+type Device = { id: number; kind: DeviceKind; name: string; model: string; x: number; y: number; status: 'On' | 'Off'; hostname: string; gateway: string; interfaces: NetInterface[] }
 type Link = { id: number; a: number; b: number; cable: string; aInterface: string; bInterface: string }
 type CliMode = 'user' | 'privileged' | 'config' | 'interface'
 
@@ -14,16 +14,22 @@ const deviceInfo: Record<DeviceKind, { model: string; color: string }> = {
   Switch: { model: 'Catalyst 2960', color: 'switch' },
   PC: { model: 'Generic PC', color: 'pc' },
   Server: { model: 'Server-PT', color: 'server' },
+  WLC: { model: 'WLC 3504', color: 'wlc' },
+  LAP: { model: 'Aironet 2802i', color: 'lap' },
 }
 function makeInterfaces(kind: DeviceKind): NetInterface[] {
-  const names = kind === 'Router' ? ['GigabitEthernet0/0/0', 'GigabitEthernet0/0/1', 'GigabitEthernet0/1/0', 'Serial0/1/0', 'Console'] : kind === 'Switch' ? ['FastEthernet0/1', 'FastEthernet0/2', 'GigabitEthernet0/1', 'GigabitEthernet0/2', 'VLAN1', 'Console'] : ['FastEthernet0', 'RS232']
+  const names = kind === 'Router' ? ['GigabitEthernet0/0/0', 'GigabitEthernet0/0/1', 'GigabitEthernet0/1/0', 'Serial0/1/0', 'Console']
+    : kind === 'Switch' ? ['FastEthernet0/1', 'FastEthernet0/2', 'GigabitEthernet0/1', 'GigabitEthernet0/2', 'VLAN1', 'Console']
+      : kind === 'WLC' ? ['GigabitEthernet0/0', 'ServicePort', 'Console']
+        : kind === 'LAP' ? ['GigabitEthernet0/0', 'Radio0', 'Radio1', 'Console']
+          : kind === 'PC' || kind === 'Server' ? ['FastEthernet0', 'RS232'] : []
   return names.map((name) => ({ name, ip: '', mask: '', enabled: false }))
 }
 const initialDevices: Device[] = [
-  { id: 1, kind: 'Router', name: 'Router0', model: 'ISR 4321', x: 48, y: 31, status: 'On', hostname: 'Router0', interfaces: makeInterfaces('Router') },
-  { id: 2, kind: 'Switch', name: 'Switch0', model: 'Catalyst 2960', x: 48, y: 66, status: 'On', hostname: 'Switch0', interfaces: makeInterfaces('Switch') },
-  { id: 3, kind: 'PC', name: 'PC0', model: 'Generic PC', x: 19, y: 82, status: 'On', hostname: 'PC0', interfaces: makeInterfaces('PC') },
-  { id: 4, kind: 'PC', name: 'PC1', model: 'Generic PC', x: 78, y: 82, status: 'On', hostname: 'PC1', interfaces: makeInterfaces('PC') },
+  { id: 1, kind: 'Router', name: 'Router0', model: 'ISR 4321', x: 48, y: 31, status: 'On', hostname: 'Router0', gateway: '', interfaces: makeInterfaces('Router') },
+  { id: 2, kind: 'Switch', name: 'Switch0', model: 'Catalyst 2960', x: 48, y: 66, status: 'On', hostname: 'Switch0', gateway: '', interfaces: makeInterfaces('Switch') },
+  { id: 3, kind: 'PC', name: 'PC0', model: 'Generic PC', x: 19, y: 82, status: 'On', hostname: 'PC0', gateway: '', interfaces: makeInterfaces('PC') },
+  { id: 4, kind: 'PC', name: 'PC1', model: 'Generic PC', x: 78, y: 82, status: 'On', hostname: 'PC1', gateway: '', interfaces: makeInterfaces('PC') },
 ]
 
 function DeviceGlyph({ kind, size = 26 }: { kind: DeviceKind; size?: number }) {
@@ -31,6 +37,8 @@ function DeviceGlyph({ kind, size = 26 }: { kind: DeviceKind; size?: number }) {
   if (kind === 'Router') return <Router {...props} />
   if (kind === 'Switch') return <Network {...props} />
   if (kind === 'Server') return <Cpu {...props} />
+  if (kind === 'WLC') return <Router {...props} />
+  if (kind === 'LAP') return <Radio {...props} />
   return <Laptop {...props} />
 }
 
@@ -47,6 +55,7 @@ export default function Page() {
   const [desktopToolInput, setDesktopToolInput] = useState('')
   const [desktopToolResult, setDesktopToolResult] = useState('')
   const [cableType, setCableType] = useState('Copper straight-through')
+  const [showInterfaceIds, setShowInterfaceIds] = useState(false)
   const [pendingLink, setPendingLink] = useState<{ a: number; b: number } | null>(null)
   const [linkInterfaces, setLinkInterfaces] = useState({ a: '', b: '' })
   const [cliMode, setCliMode] = useState<CliMode>('user')
@@ -63,12 +72,18 @@ export default function Page() {
   const activeDesktop = devices.find((device) => device.id === desktopId) ?? null
   const filteredKinds = (Object.keys(deviceInfo) as DeviceKind[]).filter((kind) => `${kind} ${deviceInfo[kind].model}`.toLowerCase().includes(search.toLowerCase()))
   const selectedLinks = useMemo(() => links.filter((link) => link.a === selectedId || link.b === selectedId), [links, selectedId])
+  const hasRolloverConsole = (deviceId: number) => links.some((link) => {
+    if (link.cable !== 'Console rollover') return false
+    const workstationEnd = link.a === deviceId ? link.aInterface : link.b === deviceId ? link.bInterface : ''
+    const remoteEnd = link.a === deviceId ? link.bInterface : link.b === deviceId ? link.aInterface : ''
+    return workstationEnd === 'RS232' && remoteEnd === 'Console'
+  })
 
   function addDevice(kind: DeviceKind) {
     const id = Date.now()
     const count = devices.filter((item) => item.kind === kind).length
     const name = `${kind === 'PC' ? 'PC' : kind}${count}`
-    setDevices((current) => [...current, { id, kind, name, model: deviceInfo[kind].model, x: 25 + (current.length * 17) % 55, y: 25 + (current.length * 21) % 55, status: 'On', hostname: name, interfaces: makeInterfaces(kind) }])
+    setDevices((current) => [...current, { id, kind, name, model: deviceInfo[kind].model, x: 25 + (current.length * 17) % 55, y: 25 + (current.length * 21) % 55, status: 'On', hostname: name, gateway: '', interfaces: makeInterfaces(kind) }])
     setSelectedId(id)
     setNotice(`${name} added to topology`)
     window.setTimeout(() => setNotice(''), 2200)
@@ -125,6 +140,7 @@ export default function Page() {
     while (queue.length) {
       const current = queue.shift()!
       for (const link of links) {
+        if (link.cable === 'Console rollover') continue
         const neighbor = link.a === current ? link.b : link.b === current ? link.a : null
         if (neighbor === null || visited.has(neighbor)) continue
         if (neighbor === targetId) return true
@@ -158,7 +174,7 @@ export default function Page() {
       const hostPrompt = `${activeConsole.hostname}>`
       const reachable = matched && matched.interfaces.some((item) => item.enabled && item.ip) && isConnected(activeConsole.id, matched.id)
       if (normalized === 'help' || input === '?') response = ['Commands: ipconfig /all, ping <IP|hostname>, tracert <IP|hostname>, nslookup <name>, arp -a, cls']
-      else if (parts[0] === 'ipconfig') response = activeConsole.interfaces.map((item) => `${item.name}:\n   IPv4 Address . . . . . . . . . . : ${item.ip || '0.0.0.0'}\n   Subnet Mask  . . . . . . . . . . : ${item.mask || '0.0.0.0'}\n   Media State . . . . . . . . . . . : ${item.enabled ? 'Connected' : 'Disconnected'}`)
+      else if (parts[0] === 'ipconfig') response = [...activeConsole.interfaces.map((item) => `${item.name}:\n   IPv4 Address . . . . . . . . . . : ${item.ip || '0.0.0.0'}\n   Subnet Mask  . . . . . . . . . . : ${item.mask || '0.0.0.0'}\n   Media State . . . . . . . . . . . : ${item.enabled ? 'Connected' : 'Disconnected'}`), `Default Gateway . . . . . . . . . : ${activeConsole.gateway || '0.0.0.0'}`]
       else if (parts[0] === 'ping' && target) response = reachable ? [`Pinging ${target} with 32 bytes of data:`, 'Reply from lab node: time<1ms', 'Reply from lab node: time<1ms', 'Reply from lab node: time<1ms', 'Reply from lab node: time<1ms', 'Packets: Sent = 4, Received = 4, Lost = 0 (0% loss)'] : [`Pinging ${target} with 32 bytes of data:`, 'Request timed out.', 'Packets: Sent = 4, Received = 0, Lost = 4 (100% loss)']
       else if (parts[0] === 'tracert' && target) response = reachable ? [`Tracing route to ${target} over the simulated topology:`, ...links.filter((link) => link.a === activeConsole.id || link.b === activeConsole.id).map((link, index) => `${index + 1}  ${devices.find((device) => device.id === (link.a === activeConsole.id ? link.b : link.a))?.hostname ?? 'lab hop'}  <1 ms`), 'Trace complete.'] : [`Unable to find a route to ${target} in this lab.`]
       else if (parts[0] === 'nslookup' && target) response = matched ? [`Server:  lab DNS`, `Name:    ${matched.hostname}.lab`, `Address: ${matched.interfaces.find((item) => item.enabled && item.ip)?.ip ?? 'no active address'}`] : [`*** lab DNS could not resolve ${target}`]
@@ -249,6 +265,17 @@ export default function Page() {
     const greeting = device.kind === 'PC' || device.kind === 'Server' ? ['NetLab workstation command prompt', 'Commands are simulated against this lab only.', 'Type "help" for available commands.'] : ['Cisco IOS Software, Version 15.2', 'Copyright (c) 1986-2026 Cisco Systems', 'Type "?" for commands available in the current mode.']
     setCommandLog([...greeting, '', `${device.hostname}>`])
   }
+
+  function launchRolloverConsole(workstation: Device) {
+    const consoleLink = links.find((link) => link.cable === 'Console rollover' && ((link.a === workstation.id && link.aInterface === 'RS232') || (link.b === workstation.id && link.bInterface === 'RS232')))
+    const targetId = consoleLink ? (consoleLink.a === workstation.id ? consoleLink.b : consoleLink.a) : null
+    const target = devices.find((device) => device.id === targetId)
+    if (!target || !consoleLink || ![consoleLink.aInterface, consoleLink.bInterface].some((name) => name === 'Console')) {
+      setDesktopToolResult('Connect this workstation RS232 port to a device Console port with a Console rollover cable first.')
+      return
+    }
+    launchConsole(target)
+  }
   function runDesktopUtility(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (!activeDesktop) return
@@ -270,15 +297,13 @@ export default function Page() {
     { name: 'Web Browser', icon: <Globe size={25} />, tone: 'coral' },
     { name: 'Ping', icon: <Activity size={25} />, tone: 'red' },
     { name: 'Traceroute', icon: <Network size={25} />, tone: 'violet' },
-    { name: 'Telnet / SSH Client', icon: <Terminal size={25} />, tone: 'blue' },
     { name: 'DNS Lookup', icon: <Search size={25} />, tone: 'orange' },
-    { name: 'Traffic Generator', icon: <Gauge size={25} />, tone: 'green' },
-    { name: 'MIB Browser', icon: <Gauge size={25} />, tone: 'purple' },
-    { name: 'Multicast', icon: <Radio size={25} />, tone: 'pink' },
-    { name: 'Collectors', icon: <FolderOpen size={25} />, tone: 'teal' },
-    { name: 'Email', icon: <Mail size={25} />, tone: 'amber' },
-    { name: 'Services', icon: <ServerCog size={25} />, tone: 'mint' },
+    { name: 'Terminal', icon: <Cable size={25} />, tone: 'blue' },
+    ...(activeDesktop?.kind === 'Server' ? [{ name: 'Services', icon: <ServerCog size={25} />, tone: 'mint' }] : []),
   ]
+  const visibleDesktopApps = activeDesktop && (activeDesktop.kind === 'Router' || activeDesktop.kind === 'Switch' || activeDesktop.kind === 'WLC' || activeDesktop.kind === 'LAP')
+    ? desktopApps.filter((app) => app.name === 'IP Configuration' || app.name === 'Command Prompt')
+    : desktopApps.filter((app) => app.name !== 'Command Prompt' && (app.name !== 'Terminal' || Boolean(activeDesktop && hasRolloverConsole(activeDesktop.id))))
 
   return (
     <main className="lab-shell">
@@ -295,12 +320,12 @@ export default function Page() {
 
       <section className="toolbar" aria-label="Topology tools">
         <div className="tool-group"><button className={`tool-button ${tool === 'select' ? 'tool-active' : ''}`} onClick={() => { setTool('select'); setCableStart(null) }}><Eye size={15} /> Select</button><button className={`tool-button ${tool === 'cable' ? 'tool-active' : ''}`} onClick={() => { setTool(tool === 'cable' ? 'select' : 'cable'); setCableStart(null) }}><Cable size={16} /> Cable</button></div>
-        <div className="toolbar-separator" /><span className="toolbar-hint">{tool === 'cable' ? 'Choose two devices to connect' : 'Drag devices to arrange your topology'}</span><div className="toolbar-right"><span className="device-count"><Network size={15} /> {devices.length} devices</span><button className="fit-button" onClick={() => { setDevices((current) => current.map((d, i) => ({ ...d, x: [48, 48, 19, 78][i % 4], y: [31, 66, 82, 82][i % 4] }))) }}><Maximize2 size={15} /> Fit view</button></div>
+        <div className="toolbar-separator" /><span className="toolbar-hint">{tool === 'cable' ? 'Choose two devices to connect' : 'Drag devices to arrange your topology'}</span><div className="toolbar-right"><span className="device-count"><Network size={15} /> {devices.length} devices</span><button className={`fit-button ${showInterfaceIds ? 'tool-active' : ''}`} aria-pressed={showInterfaceIds} onClick={() => setShowInterfaceIds((visible) => !visible)}><Eye size={14} /> Interface IDs</button><button className="fit-button" onClick={() => { setDevices((current) => current.map((d, i) => ({ ...d, x: [48, 48, 19, 78][i % 4], y: [31, 66, 82, 82][i % 4] }))) }}><Maximize2 size={15} /> Fit view</button></div>
       </section>
 
       <section className="lab-body">
         <aside className="device-panel" id="devices">
-          <div className="panel-heading"><span><Layers3 size={16} /> Device library</span><span className="available-badge">4 TYPES</span></div>
+          <div className="panel-heading"><span><Layers3 size={16} /> Device library</span><span className="available-badge">6 TYPES</span></div>
           <div className="panel-tabs"><button className={sidebarTab === 'Devices' ? 'panel-tab active' : 'panel-tab'} onClick={() => setSidebarTab('Devices')}><Cpu size={14} /> Devices</button><button className={sidebarTab === 'Connections' ? 'panel-tab active' : 'panel-tab'} onClick={() => setSidebarTab('Connections')}><Cable size={14} /> Connections</button></div>
           {sidebarTab === 'Devices' ? <><div className="search-box"><Search size={15} /><input aria-label="Search device library" placeholder="Search devices..." value={search} onChange={(event) => setSearch(event.target.value)} /></div><div className="vendor-filter"><span>DEVICE TYPE</span><button>All devices <ChevronDown size={14} /></button></div><div className="device-list">{filteredKinds.map((kind) => <button className="device-card" key={kind} onClick={() => addDevice(kind)}><span className={`device-icon ${deviceInfo[kind].color}`}><DeviceGlyph kind={kind} /></span><span className="device-card-copy"><strong>{kind}</strong><small>{deviceInfo[kind].model}</small></span><span className="add-device"><Plus size={17} /></span></button>)}{filteredKinds.length === 0 && <p className="empty-search">No matching device types</p>}</div><div className="panel-footnote"><span className="footnote-icon"><Command size={14} /></span><span>Click a device to add it to your topology.</span></div></> : <div className="connection-library"><p>Pick a cable, choose Cable on the toolbar, then select two devices and their ports.</p><label className="cable-select-label">CABLE TYPE<select value={cableType} onChange={(event) => setCableType(event.target.value)}><option>Copper straight-through</option><option>Copper crossover</option><option>Fiber optic</option><option>Serial DCE</option><option>Console rollover</option></select></label><div className="connection-option"><span className="cable-swatch" /> Copper straight-through <small>RJ-45</small></div><div className="connection-option"><span className="cable-swatch crossover" /> Copper crossover <small>RJ-45</small></div><div className="connection-option"><span className="cable-swatch fiber" /> Fiber optic <small>LC</small></div><div className="connection-option"><span className="cable-swatch serial" /> Serial DCE / DTE <small>Serial</small></div><div className="connection-option"><span className="cable-swatch console" /> Console rollover <small>Console</small></div></div>}
         </aside>
@@ -309,7 +334,7 @@ export default function Page() {
           <div className="canvas-toolbar"><span><span className="live-dot" /> TOPOLOGY CANVAS</span><span className="canvas-helper">{tool === 'cable' ? 'Select a source, then a destination' : 'Select a device to inspect · Double-click to open device desktop'}</span></div>
           <div className={`topology-canvas ${tool === 'cable' ? 'cable-mode' : ''}`} ref={canvasRef}>
             <div className="canvas-grid" />
-            <svg className="cable-layer" aria-label="Device connections">{links.map((link) => { const a = positionOf(link.a); const b = positionOf(link.b); if (!a || !b || !canvasRef.current) return null; return <g key={link.id}><line x1={`${a.x}%`} y1={`${a.y}%`} x2={`${b.x}%`} y2={`${b.y}%`} className={`cable-line ${link.cable.toLowerCase().includes('crossover') ? 'cable-crossover' : link.cable.toLowerCase().includes('fiber') ? 'cable-fiber' : link.cable.toLowerCase().includes('serial') ? 'cable-serial' : link.cable.toLowerCase().includes('console') ? 'cable-console' : ''}`} /><circle cx={`${(a.x + b.x) / 2}%`} cy={`${(a.y + b.y) / 2}%`} r="3.5" className="cable-joint" /></g> })}</svg>
+            <svg className="cable-layer" aria-label="Device connections">{links.map((link) => { const a = positionOf(link.a); const b = positionOf(link.b); if (!a || !b || !canvasRef.current) return null; return <g key={link.id}><line x1={`${a.x}%`} y1={`${a.y}%`} x2={`${b.x}%`} y2={`${b.y}%`} className={`cable-line ${link.cable.toLowerCase().includes('crossover') ? 'cable-crossover' : link.cable.toLowerCase().includes('fiber') ? 'cable-fiber' : link.cable.toLowerCase().includes('serial') ? 'cable-serial' : link.cable.toLowerCase().includes('console') ? 'cable-console' : ''}`} /><circle cx={`${(a.x + b.x) / 2}%`} cy={`${(a.y + b.y) / 2}%`} r="3.5" className="cable-joint" />{showInterfaceIds && <text x={`${(a.x + b.x) / 2}%`} y={`${(a.y + b.y) / 2}%`} className="interface-id-label">{link.aInterface} ↔ {link.bInterface}</text>}</g> })}</svg>
             {devices.map((device) => <button key={device.id} className={`topology-node ${selectedId === device.id ? 'node-selected' : ''} ${cableStart === device.id ? 'node-cable-start' : ''}`} style={{ left: `${device.x}%`, top: `${device.y}%` }} onPointerDown={(event) => onPointerDown(event, device.id)} onPointerMove={(event) => onPointerMove(event, device.id)} onDoubleClick={() => { if (tool !== 'cable') { setDesktopId(device.id); setDesktopApp(null); setDesktopToolResult('') } }} aria-label={`${device.kind} ${device.name}${tool === 'cable' ? ', select to cable' : ', double-click to open desktop GUI'}`}><span className={`node-glyph ${deviceInfo[device.kind].color}`}><DeviceGlyph kind={device.kind} size={27} /></span><span className="node-label">{device.name}</span><span className="node-model">{device.model}</span><span className={`node-state ${device.status === 'On' ? 'state-on' : 'state-off'}`} /></button>)}
             {devices.length === 0 && <div className="empty-canvas"><Network size={36} /><strong>Your topology starts here</strong><span>Add a device from the library to begin building your lab.</span></div>}
             <div className="canvas-legend"><span><i className="legend-device" /> Device</span><span><i className="legend-cable" /> Ethernet cable</span></div>
@@ -322,7 +347,7 @@ export default function Page() {
 
       {notice && <div className="toast" role="status"><Check size={15} /> {notice}</div>}
 
-      {activeDesktop && <div className="modal-backdrop desktop-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setDesktopId(null) }}><section className="desktop-window" role="dialog" aria-modal="true" aria-label={`${activeDesktop.name} device desktop`}><header className="desktop-titlebar"><div className="desktop-device-title"><span className="desktop-device-mark"><DeviceGlyph kind={activeDesktop.kind} size={17} /></span><strong>{activeDesktop.name}</strong><span className="desktop-title-divider" /><span>{activeDesktop.kind.toUpperCase()} · {activeDesktop.model}</span></div><div className="desktop-device-meta"><span>MAC 00:50:92:09:55:01</span><button aria-label="Close device desktop" className="icon-button" onClick={() => setDesktopId(null)}><X size={18} /></button></div></header>{desktopApp ? <div className="desktop-app-screen"><div className="desktop-app-toolbar"><button className="desktop-back" onClick={() => { setDesktopApp(null); setDesktopToolResult('') }}>← All applications</button><span>{desktopApp}</span></div>{desktopApp === 'IP Configuration' ? <section className="desktop-app-card"><div className="desktop-app-heading"><Network size={22} /><div><h2>IP Configuration</h2><p>Configure this device&apos;s simulated network interface.</p></div></div><label>Interface<select value={selectedNetInterface?.name ?? ''} onChange={(event) => setDesktopInterface(event.target.value)}>{activeDesktop.interfaces.map((item) => <option key={item.name} value={item.name}>{item.name}</option>)}</select></label>{selectedNetInterface && <><label>IPv4 address<input aria-label="IPv4 address" placeholder="192.168.1.10" value={selectedNetInterface.ip} onChange={(event) => setDevices((current) => current.map((device) => device.id === activeDesktop.id ? { ...device, interfaces: device.interfaces.map((item) => item.name === selectedNetInterface.name ? { ...item, ip: event.target.value } : item) } : device))} /></label><label>Subnet mask<input aria-label="Subnet mask" placeholder="255.255.255.0" value={selectedNetInterface.mask} onChange={(event) => setDevices((current) => current.map((device) => device.id === activeDesktop.id ? { ...device, interfaces: device.interfaces.map((item) => item.name === selectedNetInterface.name ? { ...item, mask: event.target.value } : item) } : device))} /></label><div className="desktop-interface-footer"><span className={selectedNetInterface.enabled ? 'interface-enabled' : ''}>{selectedNetInterface.enabled ? 'Interface enabled' : 'Interface disabled'}</span><button className="desktop-apply-button" onClick={() => setDevices((current) => current.map((device) => device.id === activeDesktop.id ? { ...device, interfaces: device.interfaces.map((item) => item.name === selectedNetInterface.name ? { ...item, enabled: !item.enabled } : item) } : device))}>{selectedNetInterface.enabled ? 'Disable interface' : 'Enable interface'}</button></div></>}</section> : ['Ping', 'Traceroute', 'DNS Lookup', 'Web Browser', 'Traffic Generator', 'Telnet / SSH Client'].includes(desktopApp) ? <section className="desktop-app-card"><div className="desktop-app-heading"><Globe size={22} /><div><h2>{desktopApp}</h2><p>Runs against devices and services in this lab only.</p></div></div><form className="desktop-utility-form" onSubmit={runDesktopUtility}><label>{desktopApp === 'DNS Lookup' ? 'Hostname or IPv4 address' : desktopApp === 'Web Browser' ? 'Lab URL' : 'Target hostname or IPv4 address'}<input value={desktopToolInput} onChange={(event) => setDesktopToolInput(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && (event.nativeEvent.isComposing || event.keyCode === 229)) event.preventDefault() }} placeholder={desktopApp === 'Web Browser' ? 'http://server1.lab' : '192.168.1.10 or PC0'} /></label><button className="desktop-apply-button" type="submit">Run {desktopApp}</button></form>{desktopToolResult && <p className="desktop-tool-result" role="status">{desktopToolResult}</p>}</section> : <section className="desktop-app-card"><div className="desktop-app-heading"><ServerCog size={22} /><div><h2>{desktopApp}</h2><p>Available in this isolated network lab.</p></div></div><p className="desktop-app-description">{desktopApp === 'Services' ? 'Manage simulated DNS, DHCP, HTTP, email, and file services for this device.' : desktopApp === 'Email' ? 'Configure a local mail client for simulated mail services.' : desktopApp === 'MIB Browser' ? 'Inspect simulated SNMP information for connected devices.' : desktopApp === 'Multicast' ? 'Review multicast groups within the current topology.' : 'Collect and review simulated network events from connected devices.'}</p></section>}</div> : <div className="desktop-launcher"><div className="desktop-welcome"><span className="desktop-welcome-kicker">DEVICE DESKTOP</span><h2>{activeDesktop.name}</h2><p>Choose a tool to configure or inspect this device.</p></div><div className="desktop-app-grid">{desktopApps.map((app) => <button key={app.name} className="desktop-app-launcher" onClick={() => { if (app.name === 'Command Prompt') launchConsole(activeDesktop); else { setDesktopApp(app.name); setDesktopToolResult(''); setDesktopToolInput(''); if (app.name === 'IP Configuration') setDesktopInterface(activeDesktop.interfaces[0]?.name ?? '') } }}><span className={`desktop-app-icon ${app.tone}`}>{app.icon}</span><span>{app.name}</span></button>)}</div><div className="desktop-footer-note"><ShieldCheck size={14} /> Local simulation · no external network access</div></div>}</section></div>}
+      {activeDesktop && <div className="modal-backdrop desktop-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setDesktopId(null) }}><section className="desktop-window" role="dialog" aria-modal="true" aria-label={`${activeDesktop.name} device desktop`}><header className="desktop-titlebar"><div className="desktop-device-title"><span className="desktop-device-mark"><DeviceGlyph kind={activeDesktop.kind} size={17} /></span><strong>{activeDesktop.name}</strong><span className="desktop-title-divider" /><span>{activeDesktop.kind.toUpperCase()} · {activeDesktop.model}</span></div><div className="desktop-device-meta"><span>MAC 00:50:92:09:55:01</span><button aria-label="Close device desktop" className="icon-button" onClick={() => setDesktopId(null)}><X size={18} /></button></div></header>{desktopApp ? <div className="desktop-app-screen"><div className="desktop-app-toolbar"><button className="desktop-back" onClick={() => { setDesktopApp(null); setDesktopToolResult('') }}>← All applications</button><span>{desktopApp}</span></div>{desktopApp === 'IP Configuration' ? <section className="desktop-app-card"><div className="desktop-app-heading"><Network size={22} /><div><h2>IP Configuration</h2><p>Configure this device&apos;s simulated network interface.</p></div></div><label>Interface<select value={selectedNetInterface?.name ?? ''} onChange={(event) => setDesktopInterface(event.target.value)}>{activeDesktop.interfaces.map((item) => <option key={item.name} value={item.name}>{item.name}</option>)}</select></label>{selectedNetInterface && <><label>IPv4 address<input aria-label="IPv4 address" placeholder="192.168.1.10" value={selectedNetInterface.ip} onChange={(event) => setDevices((current) => current.map((device) => device.id === activeDesktop.id ? { ...device, interfaces: device.interfaces.map((item) => item.name === selectedNetInterface.name ? { ...item, ip: event.target.value } : item) } : device))} /></label><label>Subnet mask<input aria-label="Subnet mask" placeholder="255.255.255.0" value={selectedNetInterface.mask} onChange={(event) => setDevices((current) => current.map((device) => device.id === activeDesktop.id ? { ...device, interfaces: device.interfaces.map((item) => item.name === selectedNetInterface.name ? { ...item, mask: event.target.value } : item) } : device))} /></label>{(activeDesktop.kind === 'PC' || activeDesktop.kind === 'Server') && <label>Default gateway<input aria-label="Default gateway" placeholder="192.168.1.1" value={activeDesktop.gateway} onChange={(event) => setDevices((current) => current.map((device) => device.id === activeDesktop.id ? { ...device, gateway: event.target.value } : device))} /></label>}<div className="desktop-interface-footer"><span className={selectedNetInterface.enabled ? 'interface-enabled' : ''}>{selectedNetInterface.enabled ? 'Interface enabled' : 'Interface disabled'}</span><button className="desktop-apply-button" onClick={() => setDevices((current) => current.map((device) => device.id === activeDesktop.id ? { ...device, interfaces: device.interfaces.map((item) => item.name === selectedNetInterface.name ? { ...item, enabled: !item.enabled } : item) } : device))}>{selectedNetInterface.enabled ? 'Disable interface' : 'Enable interface'}</button></div></>}</section> : ['Ping', 'Traceroute', 'DNS Lookup', 'Web Browser', 'Traffic Generator', 'Telnet / SSH Client'].includes(desktopApp) ? <section className="desktop-app-card"><div className="desktop-app-heading"><Globe size={22} /><div><h2>{desktopApp}</h2><p>Runs against devices and services in this lab only.</p></div></div><form className="desktop-utility-form" onSubmit={runDesktopUtility}><label>{desktopApp === 'DNS Lookup' ? 'Hostname or IPv4 address' : desktopApp === 'Web Browser' ? 'Lab URL' : 'Target hostname or IPv4 address'}<input value={desktopToolInput} onChange={(event) => setDesktopToolInput(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && (event.nativeEvent.isComposing || event.keyCode === 229)) event.preventDefault() }} placeholder={desktopApp === 'Web Browser' ? 'http://server1.lab' : '192.168.1.10 or PC0'} /></label><button className="desktop-apply-button" type="submit">Run {desktopApp}</button></form>{desktopToolResult && <p className="desktop-tool-result" role="status">{desktopToolResult}</p>}</section> : <section className="desktop-app-card"><div className="desktop-app-heading"><ServerCog size={22} /><div><h2>{desktopApp}</h2><p>Available in this isolated network lab.</p></div></div><p className="desktop-app-description">{desktopApp === 'Services' ? 'Manage simulated DNS, DHCP, HTTP, email, and file services for this device.' : desktopApp === 'Email' ? 'Configure a local mail client for simulated mail services.' : desktopApp === 'MIB Browser' ? 'Inspect simulated SNMP information for connected devices.' : desktopApp === 'Multicast' ? 'Review multicast groups within the current topology.' : 'Collect and review simulated network events from connected devices.'}</p></section>}</div> : <div className="desktop-launcher"><div className="desktop-welcome"><span className="desktop-welcome-kicker">DEVICE DESKTOP</span><h2>{activeDesktop.name}</h2><p>Choose a tool to configure or inspect this device.</p></div><div className="desktop-app-grid">{visibleDesktopApps.map((app) => <button key={app.name} className="desktop-app-launcher" onClick={() => { if (app.name === 'Command Prompt') launchConsole(activeDesktop); else if (app.name === 'Terminal') launchRolloverConsole(activeDesktop); else { setDesktopApp(app.name); setDesktopToolResult(''); setDesktopToolInput(''); if (app.name === 'IP Configuration') setDesktopInterface(activeDesktop.interfaces[0]?.name ?? '') } }}><span className={`desktop-app-icon ${app.tone}`}>{app.icon}</span><span>{app.name}</span></button>)}</div><div className="desktop-footer-note"><ShieldCheck size={14} /> Local simulation · no external network access</div></div>}</section></div>}
 
       {pendingLink && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setPendingLink(null) }}><section className="cable-dialog" role="dialog" aria-modal="true" aria-labelledby="cable-dialog-title"><header className="cable-dialog-header"><div><span className="dialog-kicker">PHYSICAL CONNECTION</span><h2 id="cable-dialog-title">Choose device interfaces</h2></div><button aria-label="Close interface picker" className="icon-button" onClick={() => setPendingLink(null)}><X size={18} /></button></header><p className="cable-dialog-copy">Select a compatible free interface at each end of the {cableType.toLowerCase()}.</p><label>{positionOf(pendingLink.a)?.name ?? 'Device A'} interface<select value={linkInterfaces.a} onChange={(event) => setLinkInterfaces((current) => ({ ...current, a: event.target.value }))}><option value="">Select an available port</option>{availablePorts(pendingLink.a).map((port) => <option key={port}>{port}</option>)}</select></label><label>{positionOf(pendingLink.b)?.name ?? 'Device B'} interface<select value={linkInterfaces.b} onChange={(event) => setLinkInterfaces((current) => ({ ...current, b: event.target.value }))}><option value="">Select an available port</option>{availablePorts(pendingLink.b).map((port) => <option key={port}>{port}</option>)}</select></label>{(!availablePorts(pendingLink.a).length || !availablePorts(pendingLink.b).length) && <p className="cable-dialog-warning">One device has no free compatible interface. Cancel and choose another cable type or device.</p>}<div className="cable-dialog-actions"><button className="secondary-button" onClick={() => setPendingLink(null)}>Cancel</button><button className="primary-button" disabled={!linkInterfaces.a || !linkInterfaces.b} onClick={confirmCable}><Cable size={15} /> Connect devices</button></div></section></div>}
 

@@ -104,6 +104,8 @@ h1 { margin: 9px 0 5px; color: var(--ink); font-size: 25px; line-height: 1.25; f
 .device-icon.switch, .node-glyph.switch, .inspector-glyph.switch { background: #eff5f0; color: #618668; }
 .device-icon.pc, .node-glyph.pc, .inspector-glyph.pc { background: #f1f2f6; color: #67768e; }
 .device-icon.server, .node-glyph.server, .inspector-glyph.server { background: #f4f1fa; color: #7a6b98; }
+.device-icon.wlc, .node-glyph.wlc, .inspector-glyph.wlc { background: #eaf5fc; color: #0878bd; }
+.device-icon.lap, .node-glyph.lap, .inspector-glyph.lap { background: #eff5f0; color: #618668; }
 .device-card-copy { flex: 1; display: flex; flex-direction: column; gap: 3px; }
 .device-card-copy strong { color: #394b61; font-size: 11px; }
 .device-card-copy small { color: #8b97a5; font-size: 9px; }
@@ -133,6 +135,7 @@ h1 { margin: 9px 0 5px; color: var(--ink); font-size: 25px; line-height: 1.25; f
 .cable-serial { stroke: #7195b4; stroke-dasharray: 8 4; }
 .cable-console { stroke: #8d7ab4; stroke-dasharray: 1 4; }
 .cable-joint { fill: #fff; stroke: #6f9db6; stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+.interface-id-label { fill: #40556a; font: 8px 'Geist Mono', monospace; text-anchor: middle; dominant-baseline: central; paint-order: stroke; stroke: #fbfdff; stroke-width: 4px; stroke-linejoin: round; pointer-events: none; }
 .cable-mode { cursor: crosshair; }
 .topology-node { position: absolute; z-index: 1; width: 126px; height: 94px; transform: translate(-50%, -50%); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; border: 1px solid transparent; border-radius: 8px; background: transparent; cursor: grab; touch-action: none; user-select: none; }
 .topology-node:active { cursor: grabbing; }
