@@ -331,7 +331,46 @@ h1 { margin: 9px 0 5px; color: var(--ink); font-size: 25px; line-height: 1.25; f
 .desktop-app-toolbar { min-height: 48px; display: flex; align-items: center; gap: 18px; padding: 0 22px; border-bottom: 1px solid #dce3e9; background: #fff; color: #53657a; font-size: 12px; font-weight: 650; }
 .desktop-back { border: 0; background: transparent; color: #0878bd; font-size: 11px; font-weight: 650; cursor: pointer; }
 .desktop-app-card { width: min(500px, calc(100% - 32px)); margin: 36px auto; padding: 22px; border: 1px solid #dce4ec; border-radius: 9px; background: #fff; box-shadow: 0 8px 24px #1c2a3810; }
-.server-services-card { width: min(760px, calc(100% - 32px)); margin: 22px auto; }
+.server-services-card { width: min(960px, calc(100% - 32px)); margin: 22px auto; }
+.services-workbench { display: grid; grid-template-columns: 176px minmax(0, 1fr); min-height: 460px; border: 1px solid #dce4ec; border-radius: 7px; overflow: hidden; background: #fff; }
+.services-nav { padding: 8px 0; border-right: 1px solid #dce4ec; background: #f7f9fb; }
+.services-nav h3 { margin: 4px 12px 8px; color: #52657a; font-size: 10px; text-transform: uppercase; letter-spacing: .08em; }
+.services-nav button { width: 100%; min-height: 29px; display: flex; align-items: center; justify-content: space-between; padding: 0 12px; border: 0; border-left: 3px solid transparent; background: transparent; color: #405267; font-size: 11px; text-align: left; cursor: pointer; }
+.services-nav button:hover { background: #edf3f8; }
+.services-nav button.selected { border-left-color: #0878bd; background: #eaf3f9; color: #076aa8; font-weight: 700; }
+.services-nav button i { width: 6px; height: 6px; border-radius: 50%; background: #cbd4dd; }
+.services-nav button i.on { background: #37825d; }
+.service-config-panel { min-width: 0; padding: 17px 19px; }
+.service-config-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding-bottom: 14px; border-bottom: 1px solid #e5ebf0; }
+.service-eyebrow { color: #8492a1; font: 700 9px 'Geist Mono', monospace; letter-spacing: .08em; }
+.service-config-heading h3 { margin: 5px 0 3px; color: #263a4d; font-size: 17px; }
+.service-config-heading p { margin: 0; color: #748397; font-size: 10px; line-height: 1.5; }
+.service-power { display: flex; align-items: center; gap: 9px; color: #405267; font-size: 11px; font-weight: 650; }
+.service-detail { padding-top: 15px; }
+.service-detail-title { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+.service-detail-title h4 { margin: 0 0 4px; color: #35485e; font-size: 12px; }
+.service-detail-title p { margin: 0; color: #8290a0; font-size: 10px; line-height: 1.5; }
+.service-detail-title > span { flex: 0 0 auto; padding-top: 2px; color: #8290a0; font: 700 9px 'Geist Mono', monospace; }
+.service-entry-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: end; gap: 10px; padding: 12px; border: 1px solid #e2e8ee; border-radius: 6px; background: #fafbfd; }
+.service-entry-form label { display: flex; flex-direction: column; gap: 5px; color: #64758a; font-size: 10px; font-weight: 600; }
+.service-entry-form input { width: 100%; height: 34px; padding: 0 9px; border: 1px solid #dce4ec; border-radius: 5px; background: #fff; color: #293949; font: 11px 'Geist Mono', monospace; }
+.service-entry-form input:focus, .service-table textarea:focus { outline: 2px solid #eaf5fc; border-color: #83bcdf; }
+.service-entry-form .desktop-apply-button { min-height: 34px; justify-self: start; }
+.dhcp-service-form { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.service-table-wrap { max-width: 100%; margin-top: 12px; overflow-x: auto; }
+.service-table { width: 100%; border-collapse: collapse; font-size: 10px; }
+.service-table th { padding: 8px; border: 1px solid #dce4ec; background: #f1f4f7; color: #52657a; font-weight: 650; text-align: left; }
+.service-table td { max-width: 250px; padding: 7px 8px; border: 1px solid #dce4ec; color: #405267; overflow-wrap: anywhere; }
+.service-table-actions { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
+.service-small-button { border: 0; background: transparent; color: #0878bd; font-size: 10px; font-weight: 650; cursor: pointer; }
+.service-icon-button, .service-entry-row > button { display: grid; place-items: center; width: 27px; height: 27px; border: 0; border-radius: 5px; background: transparent; color: #9b6863; cursor: pointer; }
+.service-icon-button:hover, .service-entry-row > button:hover { background: #fff0ee; }
+.service-table textarea { min-width: 150px; min-height: 60px; padding: 6px; border: 1px solid #dce4ec; border-radius: 4px; color: #293949; font: 10px 'Geist Mono', monospace; }
+.service-entry-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 8px; padding: 9px; border: 1px solid #e2e8ee; border-radius: 5px; background: #fafbfd; }
+.service-entry-row > span { min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.service-entry-row strong { color: #35485e; font-size: 10px; }
+.service-entry-row small { color: #8290a0; font-size: 9px; line-height: 1.4; }
+.service-empty { margin: 14px 0 0; padding: 18px 12px; border: 1px dashed #dce4ec; border-radius: 5px; color: #8290a0; font-size: 10px; text-align: center; }
 .server-services-card .desktop-app-heading { margin-bottom: 15px; }
 .service-list { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 .service-row { min-height: 58px; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 9px 11px; border: 1px solid #dce4ec; border-radius: 7px; background: #fff; }
@@ -399,6 +438,15 @@ h1 { margin: 9px 0 5px; color: var(--ink); font-size: 25px; line-height: 1.25; f
   .desktop-utility-form .desktop-apply-button { width: 100%; }
   .desktop-app-card { margin: 18px auto; padding: 16px; }
   .server-services-card { margin: 12px auto; }
+  .services-workbench { grid-template-columns: 112px minmax(0, 1fr); min-height: 420px; }
+  .services-nav button { padding: 0 7px; font-size: 9px; }
+  .services-nav h3 { margin-left: 8px; font-size: 9px; }
+  .service-config-panel { padding: 13px 10px; }
+  .service-entry-form, .dhcp-service-form { grid-template-columns: 1fr; }
+  .service-config-heading { align-items: flex-start; }
+  .service-config-heading h3 { font-size: 15px; }
+  .service-power { gap: 5px; font-size: 10px; }
+  .service-table th, .service-table td { padding: 6px; }
   .service-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .dhcp-pool-fields { gap: 8px; }
   .cable-dialog { padding: 16px; }
