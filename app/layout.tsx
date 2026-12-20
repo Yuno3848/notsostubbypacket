@@ -4,7 +4,7 @@ import './globals.css'
 
 export const metadata: Metadata = {
   title: 'Network Sandbox | NetLab',
-  description: 'Build Cisco-style network topologies, connect devices, and practice IOS commands in an interactive local sandbox.',
+  description: 'Build network topologies, configure device desktops and IOS commands, and connect interfaces with multiple cable types in an isolated simulation.',
   generator: 'v0.app',
   icons: {
     icon: [
