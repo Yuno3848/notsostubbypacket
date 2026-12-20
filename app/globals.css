@@ -345,7 +345,11 @@ h1 { margin: 9px 0 5px; color: var(--ink); font-size: 25px; line-height: 1.25; f
 .service-eyebrow { color: #8492a1; font: 700 9px 'Geist Mono', monospace; letter-spacing: .08em; }
 .service-config-heading h3 { margin: 5px 0 3px; color: #263a4d; font-size: 17px; }
 .service-config-heading p { margin: 0; color: #748397; font-size: 10px; line-height: 1.5; }
-.service-power { display: flex; align-items: center; gap: 9px; color: #405267; font-size: 11px; font-weight: 650; }
+  .service-power { display: flex; align-items: center; gap: 9px; color: #405267; font-size: 11px; font-weight: 650; }
+  .web-service-switches { display: flex; align-items: center; gap: 20px; }
+  .web-service-switches .service-power { min-width: 78px; justify-content: space-between; gap: 7px; }
+  .web-service-switches .service-power small { color: #748397; font-size: 10px; font-weight: 600; }
+  @media (max-width: 560px) { .web-service-switches { flex-direction: column; align-items: flex-end; gap: 8px; } }
 .service-detail { padding-top: 15px; }
 .service-detail-title { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
 .service-detail-title h4 { margin: 0 0 4px; color: #35485e; font-size: 12px; }

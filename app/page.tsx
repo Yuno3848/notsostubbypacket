@@ -7,7 +7,7 @@ import { ServerServices } from '@/components/server-services'
 type DeviceKind = 'Router' | 'Switch' | 'PC' | 'Server' | 'WLC' | 'LAP'
 type NetInterface = { name: string; ip: string; mask: string; enabled: boolean }
 type DhcpPool = { id: number; name: string; network: string; mask: string; gateway: string; startIp: string }
-const serverServiceNames = ['DHCP', 'DNS', 'HTTP/HTTPS', 'SYSLOG', 'SNMP', 'FTP', 'NTP', 'TFTP']
+const serverServiceNames = ['DHCP', 'DNS', 'HTTP', 'HTTPS', 'SYSLOG', 'SNMP', 'FTP', 'NTP', 'TFTP']
 const serviceDescriptions: Record<string, string> = { DHCP: 'Address pools', DNS: 'Name resolution', 'HTTP/HTTPS': 'Web · ports 80 / 443', SYSLOG: 'Event collection · port 514', SNMP: 'Monitoring · port 161', FTP: 'File transfer · port 21', NTP: 'Time sync · port 123', TFTP: 'Trivial file transfer · port 69' }
 type Device = { id: number; kind: DeviceKind; name: string; model: string; x: number; y: number; status: 'On' | 'Off'; hostname: string; gateway: string; interfaces: NetInterface[]; serverServices?: Record<string, boolean>; dhcpPools?: DhcpPool[]; serviceEntries?: Record<string, { id: number; [key: string]: string | number }[]> }
 type Link = { id: number; a: number; b: number; cable: string; aInterface: string; bInterface: string }
@@ -93,7 +93,7 @@ export default function Page() {
     const id = Date.now()
     const count = devices.filter((item) => item.kind === kind).length
     const name = `${kind === 'PC' ? 'PC' : kind}${count}`
-    setDevices((current) => [...current, { id, kind, name, model: deviceInfo[kind].model, x: 25 + (current.length * 17) % 55, y: 25 + (current.length * 21) % 55, status: 'On', hostname: name, gateway: '', interfaces: makeInterfaces(kind), ...(kind === 'Server' ? { serverServices: Object.fromEntries(serverServiceNames.map((service) => [service, false])), dhcpPools: [] } : {}) }])
+    setDevices((current) => [...current, { id, kind, name, model: deviceInfo[kind].model, x: 25 + (current.length * 17) % 55, y: 25 + (current.length * 21) % 55, status: 'On', hostname: name, gateway: '', interfaces: makeInterfaces(kind), ...(kind === 'Server' ? { serverServices: Object.fromEntries(serverServiceNames.map((service) => [service, service === 'HTTP' || service === 'HTTPS'])), dhcpPools: [] } : {}) }])
     setSelectedId(id)
     setNotice(`${name} added to topology`)
     window.setTimeout(() => setNotice(''), 2200)
@@ -161,6 +161,13 @@ export default function Page() {
     return false
   }
 
+  function lookupDns(name: string, clientId: number) {
+    return devices
+      .filter((device) => device.kind === 'Server' && device.serverServices?.DNS && isConnected(clientId, device.id))
+      .flatMap((server) => server.serviceEntries?.DNS ?? [])
+      .find((record) => String(record.name).toLowerCase() === name.toLowerCase() && String(record.type).toUpperCase() === 'A')
+  }
+
   function runCommand(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (!command.trim() || !activeConsole) return
@@ -187,7 +194,7 @@ export default function Page() {
       else if (parts[0] === 'ipconfig') response = [...activeConsole.interfaces.map((item) => `${item.name}:\n   IPv4 Address . . . . . . . . . . : ${item.ip || '0.0.0.0'}\n   Subnet Mask  . . . . . . . . . . : ${item.mask || '0.0.0.0'}\n   Media State . . . . . . . . . . . : ${item.enabled ? 'Connected' : 'Disconnected'}`), `Default Gateway . . . . . . . . . : ${activeConsole.gateway || '0.0.0.0'}`]
       else if (parts[0] === 'ping' && target) response = reachable ? [`Pinging ${target} with 32 bytes of data:`, 'Reply from lab node: time<1ms', 'Reply from lab node: time<1ms', 'Reply from lab node: time<1ms', 'Reply from lab node: time<1ms', 'Packets: Sent = 4, Received = 4, Lost = 0 (0% loss)'] : [`Pinging ${target} with 32 bytes of data:`, 'Request timed out.', 'Packets: Sent = 4, Received = 0, Lost = 4 (100% loss)']
       else if (parts[0] === 'tracert' && target) response = reachable ? [`Tracing route to ${target} over the simulated topology:`, ...links.filter((link) => link.a === activeConsole.id || link.b === activeConsole.id).map((link, index) => `${index + 1}  ${devices.find((device) => device.id === (link.a === activeConsole.id ? link.b : link.a))?.hostname ?? 'lab hop'}  <1 ms`), 'Trace complete.'] : [`Unable to find a route to ${target} in this lab.`]
-      else if (parts[0] === 'nslookup' && target) response = matched ? [`Server:  lab DNS`, `Name:    ${matched.hostname}.lab`, `Address: ${matched.interfaces.find((item) => item.enabled && item.ip)?.ip ?? 'no active address'}`] : [`*** lab DNS could not resolve ${target}`]
+      else if (parts[0] === 'nslookup' && target) { const record = lookupDns(target, activeConsole.id); response = record ? [`Server:  reachable lab DNS`, `Name:    ${record.name}`, `Address: ${record.address}`] : [`*** lab DNS could not resolve ${target}`] }
       else if (normalized === 'arp -a') response = links.filter((link) => link.a === activeConsole.id || link.b === activeConsole.id).map((link) => { const neighbor = devices.find((device) => device.id === (link.a === activeConsole.id ? link.b : link.a)); return `${neighbor?.interfaces.find((item) => item.enabled && item.ip)?.ip || 'unassigned'}  ${neighbor?.hostname || 'neighbor'}  dynamic` })
       else if (normalized === 'cls') { setCommandLog([]); setCommand(''); return }
       else response = [`'${parts[0]}' is not recognized. Type help for supported commands.`]
@@ -290,13 +297,23 @@ export default function Page() {
     event.preventDefault()
     if (!activeDesktop) return
     const query = desktopToolInput.trim()
-    const target = query.replace(/^https?:\/\//, '').split('/')[0]
-    const match = devices.find((device) => device.hostname.toLowerCase() === target.toLowerCase() || device.interfaces.some((item) => item.ip === target && item.enabled))
+    const protocol = query.toLowerCase().startsWith('https://') ? 'HTTPS' : 'HTTP'
+    const target = query.replace(/^https?:\/\//i, '').split('/')[0]
+    const dnsRecord = lookupDns(target, activeDesktop.id)
+    const hostnameDevice = devices.find((device) => device.hostname.toLowerCase() === target.toLowerCase())
+    const address = String(dnsRecord?.address ?? hostnameDevice?.interfaces.find((item) => item.enabled && item.ip)?.ip ?? target)
+    const match = hostnameDevice ?? devices.find((device) => device.interfaces.some((item) => item.ip === address && item.enabled))
     const reachable = match && match.interfaces.some((item) => item.enabled && item.ip) && isConnected(activeDesktop.id, match.id)
-    if (desktopApp === 'Ping') setDesktopToolResult(reachable ? `Reply from ${target}: time<1ms. This device is reachable in the lab simulation.` : `No reply from ${target || 'empty target'}. Check the address and topology links.`)
+    if (desktopApp === 'Ping') setDesktopToolResult(reachable ? `Reply from ${address}: time<1ms. This device is reachable in the lab simulation.` : `No reply from ${target || 'empty target'}. Check the address and topology links.`)
     else if (desktopApp === 'Traceroute') setDesktopToolResult(reachable ? `Route found: ${activeDesktop.hostname} → ${match.hostname}. Hops shown are limited to connected lab devices.` : `No route to ${target || 'empty target'} in the current lab.`)
-    else if (desktopApp === 'DNS Lookup') setDesktopToolResult(match ? `${match.hostname}.lab resolves to ${match.interfaces.find((item) => item.enabled && item.ip)?.ip || 'no active IP address'}` : `No lab DNS record found for ${target || 'empty name'}.`)
-    else if (desktopApp === 'Web Browser') setDesktopToolResult('This browser is an offline lab viewer. Add a simulated web service to a device to browse it here.')
+    else if (desktopApp === 'DNS Lookup') setDesktopToolResult(dnsRecord ? `${dnsRecord.name} resolves to ${dnsRecord.address}` : `No active lab DNS record found for ${target || 'empty name'}.`)
+    else if (desktopApp === 'Web Browser') {
+      const webServer = devices.find((device) => device.kind === 'Server' && isConnected(activeDesktop.id, device.id) && device.interfaces.some((item) => item.enabled && item.ip === address))
+      const pageName = query.replace(/^https?:\/\//i, '').split('/').slice(1).join('/') || 'index.html'
+      const page = webServer?.serviceEntries?.['HTTP/HTTPS']?.find((entry) => String(entry.name) === pageName)
+      const serviceIsOn = Boolean(webServer?.serverServices?.[protocol])
+      setDesktopToolResult(!webServer ? `No reachable lab web server found for ${target || 'empty address'}.` : !serviceIsOn ? `${protocol} is turned off on ${webServer.hostname}.` : page ? `${protocol} ${target}/${pageName} · ${webServer.hostname}\n${String(page.content ?? '')}` : `${protocol} is running on ${webServer.hostname}, but ${pageName} was not found.`)
+    }
     else if (desktopApp === 'Traffic Generator') setDesktopToolResult('Simulation queued: 10 packets, limited to connected devices in this topology.')
     else setDesktopToolResult(`${desktopApp} is ready for this isolated device simulation.`)
   }
