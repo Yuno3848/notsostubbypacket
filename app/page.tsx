@@ -7,8 +7,8 @@ import { ServerServices } from '@/components/server-services'
 type DeviceKind = 'Router' | 'Switch' | 'PC' | 'Server' | 'WLC' | 'LAP'
 type NetInterface = { name: string; ip: string; mask: string; enabled: boolean }
 type DhcpPool = { id: number; name: string; network: string; mask: string; gateway: string; startIp: string }
-const serverServiceNames = ['DHCP', 'DNS', 'HTTP', 'HTTPS', 'SYSLOG', 'SNMP', 'FTP', 'NTP', 'EMAIL', 'DHCPv6', 'TFTP', 'AAA', 'IoT', 'VM MANAGEMENT', 'RADIUS EAP', 'PRP']
-const serviceDescriptions: Record<string, string> = { DHCP: 'Address pools', DNS: 'Name resolution', HTTP: 'Web · port 80', HTTPS: 'Secure web · port 443', SYSLOG: 'Event collection · port 514', SNMP: 'Monitoring · port 161', FTP: 'File transfer · port 21', NTP: 'Time sync · port 123', EMAIL: 'Mail services · SMTP / POP3' }
+const serverServiceNames = ['DHCP', 'DNS', 'HTTP/HTTPS', 'SYSLOG', 'SNMP', 'FTP', 'NTP', 'TFTP']
+const serviceDescriptions: Record<string, string> = { DHCP: 'Address pools', DNS: 'Name resolution', 'HTTP/HTTPS': 'Web · ports 80 / 443', SYSLOG: 'Event collection · port 514', SNMP: 'Monitoring · port 161', FTP: 'File transfer · port 21', NTP: 'Time sync · port 123', TFTP: 'Trivial file transfer · port 69' }
 type Device = { id: number; kind: DeviceKind; name: string; model: string; x: number; y: number; status: 'On' | 'Off'; hostname: string; gateway: string; interfaces: NetInterface[]; serverServices?: Record<string, boolean>; dhcpPools?: DhcpPool[]; serviceEntries?: Record<string, { id: number; [key: string]: string | number }[]> }
 type Link = { id: number; a: number; b: number; cable: string; aInterface: string; bInterface: string }
 type CliMode = 'user' | 'privileged' | 'config' | 'interface'
