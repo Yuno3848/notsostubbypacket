@@ -487,6 +487,8 @@ h1 { margin: 9px 0 5px; color: var(--ink); font-size: 25px; line-height: 1.25; f
   .ap-radio-grid { grid-template-columns: 1fr; }
   .ap-radio { flex-wrap: wrap; gap: 8px; padding: 9px 10px; }
   .ap-radio + .ap-radio { border-left: 0; border-top: 1px solid #e5ebf0; }
+  .ap-radio-controls { width: 100%; justify-content: space-between; }
+  .ap-radio-controls select { width: 58px; padding: 0 2px; }
   .ap-card-head { flex-wrap: wrap; }
   .wlc-status-pill { display: none; }
   .cable-dialog { padding: 16px; }
