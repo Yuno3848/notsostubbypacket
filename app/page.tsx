@@ -1,15 +1,17 @@
 'use client'
 
 import { useMemo, useRef, useState, type FormEvent, type PointerEvent } from 'react'
-import { Activity, Cable, Check, ChevronDown, CircleHelp, Command, Cpu, Eye, FolderOpen, Globe, Laptop, Layers3, Maximize2, Network, Plus, Radio, Router, Search, ServerCog, Settings2, ShieldCheck, Terminal, Trash2, X } from 'lucide-react'
+import { Activity, Cable, Check, ChevronDown, CircleHelp, Command, Cpu, Eye, FolderOpen, Globe, Laptop, Layers3, Maximize2, Network, Plus, Radio, Router, Search, ServerCog, Settings2, ShieldCheck, Terminal, Trash2, Wifi, X } from 'lucide-react'
 import { ServerServices } from '@/components/server-services'
+import { WlcConfiguration, type AccessPointSummary } from '@/components/wlc-configuration'
+import { defaultApSettings, defaultWlcSettings, isIpv4, maxWlans, wlcCountryCodes, type ApSettings, type WlanProfile, type WlcSettings } from '@/lib/wlc'
 
 type DeviceKind = 'Router' | 'Switch' | 'PC' | 'Server' | 'WLC' | 'LAP'
 type NetInterface = { name: string; ip: string; mask: string; enabled: boolean }
 type DhcpPool = { id: number; name: string; network: string; mask: string; gateway: string; startIp: string }
 const serverServiceNames = ['DHCP', 'DNS', 'HTTP', 'HTTPS', 'SYSLOG', 'SNMP', 'FTP', 'NTP', 'TFTP']
 const serviceDescriptions: Record<string, string> = { DHCP: 'Address pools', DNS: 'Name resolution', 'HTTP/HTTPS': 'Web · ports 80 / 443', SYSLOG: 'Event collection · port 514', SNMP: 'Monitoring · port 161', FTP: 'File transfer · port 21', NTP: 'Time sync · port 123', TFTP: 'Trivial file transfer · port 69' }
-type Device = { id: number; kind: DeviceKind; name: string; model: string; x: number; y: number; status: 'On' | 'Off'; hostname: string; gateway: string; interfaces: NetInterface[]; serverServices?: Record<string, boolean>; dhcpPools?: DhcpPool[]; serviceEntries?: Record<string, { id: number; [key: string]: string | number }[]> }
+type Device = { id: number; kind: DeviceKind; name: string; model: string; x: number; y: number; status: 'On' | 'Off'; hostname: string; gateway: string; interfaces: NetInterface[]; serverServices?: Record<string, boolean>; dhcpPools?: DhcpPool[]; serviceEntries?: Record<string, { id: number; [key: string]: string | number }[]>; wlc?: WlcSettings; wlans?: WlanProfile[]; apSettings?: ApSettings }
 type Link = { id: number; a: number; b: number; cable: string; aInterface: string; bInterface: string }
 type CliMode = 'user' | 'privileged' | 'config' | 'interface'
 
@@ -32,6 +34,23 @@ function makeInterfaces(kind: DeviceKind): NetInterface[] {
 
 function shortInterfaceName(name: string) {
   return name.replace(/^GigabitEthernet/i, 'g').replace(/^FastEthernet/i, 'f').replace(/^Serial/i, 's').replace(/^VLAN/i, 'vlan')
+}
+
+function cliPrompt(device: Device, mode: CliMode, iface: string) {
+  if (device.kind === 'PC' || device.kind === 'Server') return `${device.hostname}>`
+  if (device.kind === 'WLC') return `(${device.wlc?.name || device.hostname}) >`
+  return `${device.hostname}${mode === 'user' ? '>' : mode === 'interface' ? `(config-if-${iface})#` : mode === 'config' ? '(config)#' : '#'}`
+}
+
+function syncWlcManagement(device: Device, wlc: WlcSettings): Device {
+  return {
+    ...device,
+    hostname: wlc.name || device.hostname,
+    name: wlc.name || device.name,
+    gateway: wlc.gateway,
+    wlc,
+    interfaces: device.interfaces.map((item) => item.name === 'GigabitEthernet0/0' ? { ...item, ip: wlc.managementIp, mask: wlc.managementIp ? wlc.managementMask : '', enabled: Boolean(wlc.managementIp) } : item),
+  }
 }
 
 const initialDevices: Device[] = [
@@ -93,7 +112,7 @@ export default function Page() {
     const id = Date.now()
     const count = devices.filter((item) => item.kind === kind).length
     const name = `${kind === 'PC' ? 'PC' : kind}${count}`
-    setDevices((current) => [...current, { id, kind, name, model: deviceInfo[kind].model, x: 25 + (current.length * 17) % 55, y: 25 + (current.length * 21) % 55, status: 'On', hostname: name, gateway: '', interfaces: makeInterfaces(kind), ...(kind === 'Server' ? { serverServices: Object.fromEntries(serverServiceNames.map((service) => [service, service === 'HTTP' || service === 'HTTPS'])), dhcpPools: [] } : {}) }])
+    setDevices((current) => [...current, { id, kind, name, model: deviceInfo[kind].model, x: 25 + (current.length * 17) % 55, y: 25 + (current.length * 21) % 55, status: 'On', hostname: name, gateway: '', interfaces: makeInterfaces(kind), ...(kind === 'Server' ? { serverServices: Object.fromEntries(serverServiceNames.map((service) => [service, service === 'HTTP' || service === 'HTTPS'])), dhcpPools: [] } : kind === 'WLC' ? { wlc: defaultWlcSettings(name), wlans: [] } : kind === 'LAP' ? { apSettings: { ...defaultApSettings } } : {}) }])
     setSelectedId(id)
     setNotice(`${name} added to topology`)
     window.setTimeout(() => setNotice(''), 2200)
@@ -177,7 +196,7 @@ export default function Page() {
     let response: string[] = []
     let nextMode = cliMode
     let nextInterface = currentInterface
-    const currentPrompt = activeConsole.kind === 'PC' || activeConsole.kind === 'Server' ? `${activeConsole.hostname}>` : `${activeConsole.hostname}${cliMode === 'user' ? '>' : cliMode === 'interface' ? `(config-if-${currentInterface})#` : cliMode === 'config' ? '(config)#' : '#'}`
+    const currentPrompt = cliPrompt(activeConsole, cliMode, currentInterface)
     const updateDevice = (update: (device: Device) => Device) => setDevices((current) => current.map((device) => device.id === activeConsole.id ? update(device) : device))
 
     if (input.toLowerCase() === 'clear') {
@@ -200,6 +219,181 @@ export default function Page() {
       else response = [`'${parts[0]}' is not recognized. Type help for supported commands.`]
       setCommandLog((current) => [...current, `${hostPrompt} ${input}`, ...response, hostPrompt])
       setCommand('')
+      return
+    }
+    if (activeConsole.kind === 'WLC') {
+      const wlc = activeConsole.wlc ?? defaultWlcSettings(activeConsole.hostname)
+      const wlans = activeConsole.wlans ?? []
+      const rawParts = input.split(/\s+/)
+      let nextName = wlc.name || activeConsole.hostname
+      const pad = (value: string, width: number) => value.length >= width ? `${value.slice(0, width - 1)} ` : value.padEnd(width)
+      const respond = (lines: string[]) => {
+        const nextPrompt = `(${nextName}) >`
+        setCommandLog((current) => [...current, `${currentPrompt} ${input}`, ...lines, nextPrompt])
+        setCommand('')
+      }
+      if (input === '?' || normalized === 'help') {
+        respond([
+          'Controller commands:',
+          '  Commands apply directly from this prompt — there is no IOS enable/configure mode.',
+          '  show sysinfo                                         Controller identity and software version',
+          '  show interface summary                               Management interface address and VLAN',
+          '  show wlan summary                                    List configured WLANs',
+          '  show wlan <id>                                       Show one WLAN profile',
+          '  show ap summary                                      List access points and radio state',
+          '  config sysname <name>                                Set the controller system name',
+          '  config country <code>                                Set the regulatory country code',
+          '  config interface address management <ip> <mask> <gateway>',
+          '  config interface vlan management <vlan>',
+          '  config wlan create <id> <ssid>',
+          '  config wlan security wpa2 psk <id> <key>             WPA2 pre-shared key (8-63 chars)',
+          '  config wlan security wpa3 psk <id> <key>             WPA3 pre-shared key (8-63 chars)',
+          '  config wlan security open <id>                       Remove wireless security',
+          '  config wlan enable <id> | disable <id> | delete <id>',
+          '  save config                                          Persist the running configuration',
+          '  ping <ip>                                            Test reachability inside this lab',
+          '  exit                                                 Close this console session',
+        ])
+      } else if (normalized === 'show sysinfo') {
+        respond([
+          "Manufacturer's Name.............................. Cisco Systems Inc.",
+          'Product Name..................................... Cisco Controller',
+          'Product Version.................................. 8.10.185.0',
+          `System Name...................................... ${wlc.name || activeConsole.hostname}`,
+          `System Location.................................. ${wlc.sysLocation || 'default'}`,
+          `Country Code..................................... ${wlc.countryCode}`,
+          `Management Interface............................. ${wlc.managementIp || 'unassigned'}`,
+          `Configured WLANs................................. ${wlans.length}`,
+        ])
+      } else if (normalized === 'show interface summary') {
+        respond([
+          `${pad('Interface', 12)} ${pad('VLAN', 9)} ${pad('IP Address', 16)} ${pad('IP Mask', 16)} ${pad('Gateway', 16)} DHCP Server`,
+          `management   ${pad(wlc.managementVlan ? String(wlc.managementVlan) : 'untagged', 9)} ${pad(wlc.managementIp || 'unassigned', 16)} ${pad(wlc.managementIp ? wlc.managementMask : 'unassigned', 16)} ${pad(wlc.gateway || 'none', 16)} ${wlc.dhcpServer || 'none'}`,
+        ])
+      } else if (normalized === 'show wlan summary') {
+        const rows = [...wlans].sort((a, b) => a.wlanId - b.wlanId)
+        respond(rows.length === 0
+          ? ['Number of WLANs.................................. 0', 'No WLANs are configured. Use "config wlan create <id> <ssid>" to add one.']
+          : [
+            `Number of WLANs.................................. ${rows.length}`,
+            '',
+            `${pad('WLAN ID', 9)} ${pad('SSID', 33)} ${pad('Status', 9)} Security`,
+            ...rows.map((wlan) => `${pad(String(wlan.wlanId), 9)} ${pad(wlan.ssid, 33)} ${pad(wlan.enabled ? 'Enabled' : 'Disabled', 9)} ${wlan.security}`),
+          ])
+      } else if (parts[0] === 'show' && parts[1] === 'wlan' && parts[2] && parts[2] !== 'summary') {
+        const wlan = wlans.find((item) => String(item.wlanId) === parts[2])
+        respond(wlan ? [
+          `WLAN Identifier.................................. ${wlan.wlanId}`,
+          `Profile Name..................................... ${wlan.ssid}`,
+          `Network Name (SSID).............................. ${wlan.ssid}`,
+          `Status........................................... ${wlan.enabled ? 'Enabled' : 'Disabled'}`,
+          `Interface Name................................... ${wlan.interface}`,
+          `WLAN VLAN........................................ ${wlan.vlan ?? 'Untagged'}`,
+          `Layer 2 Security................................. ${wlan.security === 'Open' ? 'None' : wlan.security}`,
+          ...(wlan.security === 'Open' ? [] : ['PSK Format....................................... ASCII']),
+        ] : [`% WLAN ID ${parts[2]} does not exist.`])
+      } else if (normalized === 'show ap summary') {
+        const aps = devices.filter((device) => device.kind === 'LAP')
+        respond([
+          `Number of APs.................................... ${aps.length}`,
+          ...(aps.length === 0
+            ? ['No access points in this topology. Add an Aironet 2802i and connect it to this controller.']
+            : [
+              '',
+              `${pad('AP Name', 12)} ${pad('Model', 18)} ${pad('Radio 0', 8)} ${pad('Radio 1', 8)} State`,
+              ...aps.map((ap) => {
+                const radio0 = ap.interfaces.find((item) => item.name === 'Radio0')
+                const radio1 = ap.interfaces.find((item) => item.name === 'Radio1')
+                return `${pad(ap.name, 12)} ${pad(ap.model, 18)} ${pad(radio0?.enabled ? 'On' : 'Off', 8)} ${pad(radio1?.enabled ? 'On' : 'Off', 8)} ${isConnected(activeConsole.id, ap.id) ? 'Joined' : 'Not joined'}`
+              }),
+            ]),
+        ])
+      } else if (((parts[0] === 'config' && parts[1] === 'sysname' && rawParts[2]) || ((parts[0] === 'hostname' || parts[0] === 'sysname') && rawParts[1]))) {
+        const name = rawParts.slice(parts[0] === 'config' ? 2 : 1).join(' ').trim()
+        nextName = name
+        updateDevice((device) => syncWlcManagement({ ...device, hostname: name, name }, { ...wlc, name }))
+        respond([`System name set to ${name}.`])
+      } else if (parts[0] === 'config' && parts[1] === 'country' && parts[2]) {
+        const code = parts[2].toUpperCase()
+        if (!wlcCountryCodes.includes(code)) respond([`% Unsupported country code ${code}. Available: ${wlcCountryCodes.join(', ')}`])
+        else {
+          updateDevice((device) => ({ ...device, wlc: { ...wlc, countryCode: code } }))
+          respond([`Country code set to ${code}.`])
+        }
+      } else if (parts[0] === 'config' && parts[1] === 'interface' && parts[2] === 'address' && parts[3] === 'management') {
+        const [, , , , ip, mask, gateway] = rawParts
+        if (rawParts.length !== 7 || !isIpv4(ip ?? '') || !isIpv4(mask ?? '') || !isIpv4(gateway ?? '')) respond(['% Usage: config interface address management <ip> <mask> <gateway>'])
+        else {
+          updateDevice((device) => syncWlcManagement(device, { ...wlc, managementIp: ip, managementMask: mask, gateway }))
+          respond([`Management interface address set to ${ip} ${mask}, gateway ${gateway}.`])
+        }
+      } else if (parts[0] === 'config' && parts[1] === 'interface' && parts[2] === 'vlan' && parts[3] === 'management') {
+        const vlan = Number(rawParts[4])
+        if (!rawParts[4] || !Number.isInteger(vlan) || vlan < 1 || vlan > 4094) respond(['% Usage: config interface vlan management <vlan 1-4094>'])
+        else {
+          updateDevice((device) => ({ ...device, wlc: { ...wlc, managementVlan: vlan } }))
+          respond([`Management interface VLAN set to ${vlan}.`])
+        }
+      } else if (parts[0] === 'config' && parts[1] === 'wlan' && parts[2] === 'create') {
+        const wlanId = Number(parts[3])
+        const ssid = rawParts.slice(4).join(' ').trim()
+        if (!Number.isInteger(wlanId) || wlanId < 1 || wlanId > maxWlans) respond([`% WLAN ID must be a whole number between 1 and ${maxWlans}.`])
+        else if (wlans.some((item) => item.wlanId === wlanId)) respond([`% WLAN ID ${wlanId} is already in use.`])
+        else if (wlans.length >= maxWlans) respond([`% The controller already has the maximum of ${maxWlans} WLANs.`])
+        else if (!ssid || ssid.length > 32) respond(['% Usage: config wlan create <id> <ssid> (SSID must be 1-32 characters)'])
+        else {
+          updateDevice((device) => ({ ...device, wlans: [...(device.wlans ?? []), { id: Date.now(), wlanId, ssid, security: 'Open', passphrase: '', interface: 'management', vlan: null, enabled: false }] }))
+          respond([`WLAN ${wlanId} "${ssid}" created, disabled with open security.`, `Next: "config wlan security wpa2 psk ${wlanId} <key>" then "config wlan enable ${wlanId}".`])
+        }
+      } else if (parts[0] === 'config' && parts[1] === 'wlan' && parts[2] === 'security' && (parts[3] === 'wpa2' || parts[3] === 'wpa3') && parts[4] === 'psk') {
+        const wlan = wlans.find((item) => String(item.wlanId) === parts[5])
+        const key = rawParts.slice(6).join(' ')
+        const security = parts[3] === 'wpa3' ? 'WPA3-SAE' : 'WPA2-PSK'
+        if (!wlan) respond([`% WLAN ID ${parts[5] ?? ''} does not exist.`])
+        else if (key.length < 8 || key.length > 63) respond(['% The pre-shared key must be 8-63 characters.'])
+        else {
+          updateDevice((device) => ({ ...device, wlans: (device.wlans ?? []).map((item) => item.id === wlan.id ? { ...item, security, passphrase: key } : item) }))
+          respond([`WLAN ${wlan.wlanId} security set to ${security} with a new pre-shared key.`])
+        }
+      } else if (parts[0] === 'config' && parts[1] === 'wlan' && parts[2] === 'security' && parts[3] === 'open') {
+        const wlan = wlans.find((item) => String(item.wlanId) === parts[4])
+        if (!wlan) respond([`% WLAN ID ${parts[4] ?? ''} does not exist.`])
+        else {
+          updateDevice((device) => ({ ...device, wlans: (device.wlans ?? []).map((item) => item.id === wlan.id ? { ...item, security: 'Open', passphrase: '' } : item) }))
+          respond([`WLAN ${wlan.wlanId} security set to open with no encryption.`])
+        }
+      } else if (parts[0] === 'config' && parts[1] === 'wlan' && (parts[2] === 'enable' || parts[2] === 'disable' || parts[2] === 'delete')) {
+        const wlan = wlans.find((item) => String(item.wlanId) === parts[3])
+        if (!wlan) respond([`% WLAN ID ${parts[3] ?? ''} does not exist.`])
+        else if (parts[2] === 'delete') {
+          updateDevice((device) => ({ ...device, wlans: (device.wlans ?? []).filter((item) => item.id !== wlan.id) }))
+          respond([`WLAN ${wlan.wlanId} "${wlan.ssid}" deleted.`])
+        } else {
+          const enabled = parts[2] === 'enable'
+          updateDevice((device) => ({ ...device, wlans: (device.wlans ?? []).map((item) => item.id === wlan.id ? { ...item, enabled } : item) }))
+          respond([`WLAN ${wlan.wlanId} "${wlan.ssid}" ${enabled ? 'enabled' : 'disabled'}.`])
+        }
+      } else if (normalized === 'save config' || normalized === 'save') {
+        respond(['Configuration saved to flash.'])
+      } else if (normalized === 'enable' || normalized === 'configure terminal' || normalized === 'conf t' || normalized === 'configure') {
+        respond(['The controller CLI has no enable or configure mode. Configuration commands apply directly from this prompt, for example:', '  config wlan create 1 CorpWiFi'])
+      } else if (normalized === 'show running-config' || normalized === 'show run') {
+        respond([
+          'Building configuration...',
+          `sysname ${wlc.name || activeConsole.hostname}`,
+          `country ${wlc.countryCode}`,
+          `interface management ${wlc.managementIp ? `${wlc.managementIp} ${wlc.managementMask}` : 'unassigned'} ${wlc.gateway || 'none'}`,
+          ...wlans.flatMap((wlan) => [`wlan ${wlan.wlanId} ${wlan.ssid} ${wlan.enabled ? 'enabled' : 'disabled'} ${wlan.security}`]),
+        ])
+      } else if (normalized === 'exit' || normalized === 'quit' || normalized === 'logout') {
+        setCommandLog((current) => [...current, `${currentPrompt} ${input}`, 'Session closed.'])
+        setCommand('')
+        setConsoleId(null)
+        return
+      } else if (parts[0] === 'ping' && parts[1]) {
+        const target = devices.find((device) => device.interfaces.some((item) => item.enabled && item.ip === parts[1]))
+        respond(target ? [`Sending 5 simulated ICMP echoes to ${parts[1]}...`, 'Reply: time<1ms', 'Reply: time<1ms', 'Reply: time<1ms', 'Reply: time<1ms', 'Reply: time<1ms', 'Success rate is 100 percent (5/5)'] : [`Sending 5 simulated ICMP echoes to ${parts[1]}...`, 'Request timed out.', 'Success rate is 0 percent (0/5)'])
+      } else respond([`% Invalid command: ${input}`, "Type '?' for a list of supported controller commands."])
       return
     }
     if (input === '?' || normalized === 'help') response = cliMode === 'user'
@@ -250,7 +444,7 @@ export default function Page() {
     } else if (normalized === 'show version' && cliMode !== 'user') response = ['NetLab IOS-compatible simulator', `${activeConsole.model} software, isolated local lab`]
     else response = [`% Invalid command or unavailable in ${cliMode} mode: ${input}`, 'Type ? for commands available in the current mode.']
 
-    const nextPrompt = `${activeConsole.hostname}${nextMode === 'user' ? '>' : nextMode === 'interface' ? `(config-if-${nextInterface})#` : nextMode === 'config' ? '(config)#' : '#'}`
+    const nextPrompt = cliPrompt(activeConsole, nextMode, nextInterface)
     setCliMode(nextMode)
     setCurrentInterface(nextInterface)
     setCommandLog((current) => [...current, `${currentPrompt} ${input}`, ...response, nextPrompt])
@@ -279,8 +473,8 @@ export default function Page() {
     setConsoleId(device.id)
     setCliMode('user')
     setCurrentInterface('')
-    const greeting = device.kind === 'PC' || device.kind === 'Server' ? ['NetLab workstation command prompt', 'Commands are simulated against this lab only.', 'Type "help" for available commands.'] : ['Cisco IOS Software, Version 15.2', 'Copyright (c) 1986-2026 Cisco Systems', 'Type "?" for commands available in the current mode.']
-    setCommandLog([...greeting, '', `${device.hostname}>`])
+    const greeting = device.kind === 'PC' || device.kind === 'Server' ? ['NetLab workstation command prompt', 'Commands are simulated against this lab only.', 'Type "help" for available commands.'] : device.kind === 'WLC' ? ['Cisco Controller', 'NetLab wireless controller lab simulation', 'Type "?" for supported controller commands.'] : ['Cisco IOS Software, Version 15.2', 'Copyright (c) 1986-2026 Cisco Systems', 'Type "?" for commands available in the current mode.']
+    setCommandLog([...greeting, '', cliPrompt(device, 'user', '')])
   }
 
   function launchRolloverConsole(workstation: Device) {
@@ -327,10 +521,28 @@ export default function Page() {
     { name: 'DNS Lookup', icon: <Search size={25} />, tone: 'orange' },
     { name: 'Terminal', icon: <Cable size={25} />, tone: 'blue' },
     ...(activeDesktop?.kind === 'Server' ? [{ name: 'Services', icon: <ServerCog size={25} />, tone: 'mint' }] : []),
+    ...(activeDesktop?.kind === 'WLC' ? [{ name: 'WLC Configuration', icon: <Wifi size={25} />, tone: 'teal' }] : []),
   ]
-  const visibleDesktopApps = activeDesktop && (activeDesktop.kind === 'Router' || activeDesktop.kind === 'Switch' || activeDesktop.kind === 'WLC' || activeDesktop.kind === 'LAP')
+  const visibleDesktopApps = activeDesktop && (activeDesktop.kind === 'Router' || activeDesktop.kind === 'Switch' || activeDesktop.kind === 'LAP')
     ? desktopApps.filter((app) => app.name === 'IP Configuration' || app.name === 'Command Prompt')
-    : desktopApps.filter((app) => app.name !== 'Command Prompt' && (app.name !== 'Terminal' || Boolean(activeDesktop && hasRolloverConsole(activeDesktop.id))))
+    : activeDesktop?.kind === 'WLC'
+      ? desktopApps.filter((app) => app.name === 'WLC Configuration' || app.name === 'Command Prompt')
+      : desktopApps.filter((app) => app.name !== 'Command Prompt' && (app.name !== 'Terminal' || Boolean(activeDesktop && hasRolloverConsole(activeDesktop.id))))
+  const wlcAccessPoints: AccessPointSummary[] = activeDesktop?.kind === 'WLC'
+    ? devices.filter((device) => device.kind === 'LAP').map((ap) => {
+      const apSettings = { ...defaultApSettings, ...ap.apSettings }
+      return {
+        id: ap.id,
+        name: ap.name,
+        model: ap.model,
+        joined: isConnected(activeDesktop.id, ap.id),
+        channel24: apSettings.channel24,
+        channel5: apSettings.channel5,
+        radio24Enabled: Boolean(ap.interfaces.find((item) => item.name === 'Radio0')?.enabled),
+        radio5Enabled: Boolean(ap.interfaces.find((item) => item.name === 'Radio1')?.enabled),
+      }
+    })
+    : []
 
   return (
     <main className="lab-shell">
@@ -369,16 +581,16 @@ export default function Page() {
           </div>
         </section>
 
-        <aside className="inspector-panel"><div className="panel-heading"><span><Settings2 size={16} /> Inspector</span>{selected && <span className="selected-badge">SELECTED</span>}</div>{selected ? <div className="inspector-content"><div className="inspector-device"><span className={`inspector-glyph ${deviceInfo[selected.kind].color}`}><DeviceGlyph kind={selected.kind} size={27} /></span><div><h2>{selected.name}</h2><p>{selected.kind} · {selected.model}</p></div></div><div className="status-row"><span>Power state</span><span className="status-value"><i className={`status-indicator ${selected.status === 'On' ? 'state-on' : 'state-off'}`} />{selected.status}</span></div><div className="inspector-section"><div className="section-title">DEVICE SETTINGS</div><label>Hostname<input value={selected.hostname} onChange={(event) => setDevices((current) => current.map((item) => item.id === selected.id ? { ...item, hostname: event.target.value, name: event.target.value } : item))} /></label><label>Model<input value={selected.model} readOnly /></label></div><div className="inspector-section"><div className="section-title">CONNECTIONS <span>{selectedLinks.length}</span></div>{selectedLinks.length ? selectedLinks.map((link) => { const other = positionOf(link.a === selected.id ? link.b : link.a); return <div key={link.id} className="link-row"><span className="link-dot" /><span>{other?.name ?? 'Device'} · {link.a === selected.id ? link.aInterface : link.bInterface}</span><span className="link-type">{link.cable.replace('Copper ', '')}</span><button aria-label={`Remove cable to ${other?.name}`} onClick={() => setLinks((current) => current.filter((item) => item.id !== link.id))}><X size={14} /></button></div> }) : <p className="no-links">No cables connected yet.</p>}</div><div className="inspector-actions"><button className="console-button" aria-label={`Open ${selected.name} desktop GUI`} onClick={() => { setDesktopId(selected.id); setDesktopApp(null); setDesktopToolResult('') }}><Laptop size={15} /> Open desktop GUI</button><button className="console-button" onClick={() => launchConsole(selected)}><Terminal size={15} /> Open console</button><button className="delete-button" onClick={() => removeDevice(selected.id)}><Trash2 size={15} /> Delete device</button></div></div> : <div className="inspector-empty"><Settings2 size={23} /><strong>No device selected</strong><span>Select a device on the canvas to view its settings and connections.</span></div>}</aside>
+        <aside className="inspector-panel"><div className="panel-heading"><span><Settings2 size={16} /> Inspector</span>{selected && <span className="selected-badge">SELECTED</span>}</div>{selected ? <div className="inspector-content"><div className="inspector-device"><span className={`inspector-glyph ${deviceInfo[selected.kind].color}`}><DeviceGlyph kind={selected.kind} size={27} /></span><div><h2>{selected.name}</h2><p>{selected.kind} · {selected.model}</p></div></div><div className="status-row"><span>Power state</span><span className="status-value"><i className={`status-indicator ${selected.status === 'On' ? 'state-on' : 'state-off'}`} />{selected.status}</span></div><div className="inspector-section"><div className="section-title">DEVICE SETTINGS</div><label>Hostname<input value={selected.hostname} onChange={(event) => setDevices((current) => current.map((item) => item.id === selected.id ? { ...item, hostname: event.target.value, name: event.target.value, ...(item.wlc ? { wlc: { ...item.wlc, name: event.target.value } } : {}) } : item))} /></label><label>Model<input value={selected.model} readOnly /></label></div><div className="inspector-section"><div className="section-title">CONNECTIONS <span>{selectedLinks.length}</span></div>{selectedLinks.length ? selectedLinks.map((link) => { const other = positionOf(link.a === selected.id ? link.b : link.a); return <div key={link.id} className="link-row"><span className="link-dot" /><span>{other?.name ?? 'Device'} · {link.a === selected.id ? link.aInterface : link.bInterface}</span><span className="link-type">{link.cable.replace('Copper ', '')}</span><button aria-label={`Remove cable to ${other?.name}`} onClick={() => setLinks((current) => current.filter((item) => item.id !== link.id))}><X size={14} /></button></div> }) : <p className="no-links">No cables connected yet.</p>}</div><div className="inspector-actions"><button className="console-button" aria-label={`Open ${selected.name} desktop GUI`} onClick={() => { setDesktopId(selected.id); setDesktopApp(null); setDesktopToolResult('') }}><Laptop size={15} /> Open desktop GUI</button><button className="console-button" onClick={() => launchConsole(selected)}><Terminal size={15} /> Open console</button><button className="delete-button" onClick={() => removeDevice(selected.id)}><Trash2 size={15} /> Delete device</button></div></div> : <div className="inspector-empty"><Settings2 size={23} /><strong>No device selected</strong><span>Select a device on the canvas to view its settings and connections.</span></div>}</aside>
       </section>
 
       {notice && <div className="toast" role="status"><Check size={15} /> {notice}</div>}
 
-      {activeDesktop && <div className="modal-backdrop desktop-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setDesktopId(null) }}><section className="desktop-window" role="dialog" aria-modal="true" aria-label={`${activeDesktop.name} device desktop`}><header className="desktop-titlebar"><div className="desktop-device-title"><span className="desktop-device-mark"><DeviceGlyph kind={activeDesktop.kind} size={17} /></span><strong>{activeDesktop.name}</strong><span className="desktop-title-divider" /><span>{activeDesktop.kind.toUpperCase()} · {activeDesktop.model}</span></div><div className="desktop-device-meta"><span>MAC 00:50:92:09:55:01</span><button aria-label="Close device desktop" className="icon-button" onClick={() => setDesktopId(null)}><X size={18} /></button></div></header>{desktopApp ? <div className="desktop-app-screen"><div className="desktop-app-toolbar"><button className="desktop-back" onClick={() => { setDesktopApp(null); setDesktopToolResult('') }}>← All applications</button><span>{desktopApp}</span></div>{desktopApp === 'IP Configuration' ? <section className="desktop-app-card"><div className="desktop-app-heading"><Network size={22} /><div><h2>IP Configuration</h2><p>Configure this device&apos;s simulated network interface.</p></div></div><label>Interface<select value={selectedNetInterface?.name ?? ''} onChange={(event) => setDesktopInterface(event.target.value)}>{activeDesktop.interfaces.map((item) => <option key={item.name} value={item.name}>{item.name}</option>)}</select></label>{selectedNetInterface && <><label>IPv4 address<input aria-label="IPv4 address" placeholder="192.168.1.10" value={selectedNetInterface.ip} onChange={(event) => setDevices((current) => current.map((device) => device.id === activeDesktop.id ? { ...device, interfaces: device.interfaces.map((item) => item.name === selectedNetInterface.name ? { ...item, ip: event.target.value } : item) } : device))} /></label><label>Subnet mask<input aria-label="Subnet mask" placeholder="255.255.255.0" value={selectedNetInterface.mask} onChange={(event) => setDevices((current) => current.map((device) => device.id === activeDesktop.id ? { ...device, interfaces: device.interfaces.map((item) => item.name === selectedNetInterface.name ? { ...item, mask: event.target.value } : item) } : device))} /></label>{(activeDesktop.kind === 'PC' || activeDesktop.kind === 'Server') && <label>Default gateway<input aria-label="Default gateway" placeholder="192.168.1.1" value={activeDesktop.gateway} onChange={(event) => setDevices((current) => current.map((device) => device.id === activeDesktop.id ? { ...device, gateway: event.target.value } : device))} /></label>}<div className="desktop-interface-footer"><span className={selectedNetInterface.enabled ? 'interface-enabled' : ''}>{selectedNetInterface.enabled ? 'Interface enabled' : 'Interface disabled'}</span><button className="desktop-apply-button" onClick={() => setDevices((current) => current.map((device) => device.id === activeDesktop.id ? { ...device, interfaces: device.interfaces.map((item) => item.name === selectedNetInterface.name ? { ...item, enabled: !item.enabled } : item) } : device))}>{selectedNetInterface.enabled ? 'Disable interface' : 'Enable interface'}</button></div></>}</section> : ['Ping', 'Traceroute', 'DNS Lookup', 'Web Browser', 'Traffic Generator', 'Telnet / SSH Client'].includes(desktopApp) ? <section className="desktop-app-card"><div className="desktop-app-heading"><Globe size={22} /><div><h2>{desktopApp}</h2><p>Runs against devices and services in this lab only.</p></div></div><form className="desktop-utility-form" onSubmit={runDesktopUtility}><label>{desktopApp === 'DNS Lookup' ? 'Hostname or IPv4 address' : desktopApp === 'Web Browser' ? 'Lab URL' : 'Target hostname or IPv4 address'}<input value={desktopToolInput} onChange={(event) => setDesktopToolInput(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && (event.nativeEvent.isComposing || event.keyCode === 229)) event.preventDefault() }} placeholder={desktopApp === 'Web Browser' ? 'http://server1.lab' : '192.168.1.10 or PC0'} /></label><button className="desktop-apply-button" type="submit">Run {desktopApp}</button></form>{desktopToolResult && <p className="desktop-tool-result" role="status">{desktopToolResult}</p>}</section> : desktopApp === 'Services' ? <ServerServices serverServices={activeDesktop.serverServices} dhcpPools={activeDesktop.dhcpPools} serviceEntries={activeDesktop.serviceEntries} onChange={(changes) => setDevices((current) => current.map((device) => device.id === activeDesktop.id ? { ...device, ...changes } : device))} /> : desktopApp === 'ServicesLegacy' ? <section className="desktop-app-card server-services-card"><div className="desktop-app-heading"><ServerCog size={22} /><div><h2>Server services</h2><p>Configure services simulated within this network lab.</p></div></div><div className="service-list">{serverServiceNames.map((service) => { const enabled = Boolean(activeDesktop.serverServices?.[service]); return <div className="service-row" key={service}><div><strong>{service}</strong><small>{serviceDescriptions[service]}</small></div><button className={`service-toggle ${enabled ? 'service-enabled' : ''}`} type="button" role="switch" aria-checked={enabled} aria-label={`${service} service`} onClick={() => setDevices((current) => current.map((device) => device.id === activeDesktop.id ? { ...device, serverServices: { ...Object.fromEntries(serverServiceNames.map((name) => [name, false])), ...device.serverServices, [service]: !enabled } } : device))}><span /></button></div> })}</div><div className="dhcp-pools-section"><div className="dhcp-pools-heading"><div><h3>DHCP pools</h3><p>Define address ranges for DHCP clients.</p></div><span>{activeDesktop.dhcpPools?.length ?? 0} POOLS</span></div><form className="dhcp-pool-form" onSubmit={(event) => { event.preventDefault(); const pool = { id: Date.now(), ...dhcpDraft, name: dhcpDraft.name.trim() }; setDevices((current) => current.map((device) => device.id === activeDesktop.id ? { ...device, dhcpPools: [...(device.dhcpPools ?? []), pool] } : device)); setDhcpDraft({ name: '', network: '', mask: '255.255.255.0', gateway: '', startIp: '' }); setDevices((current) => current.map((device) => device.id === activeDesktop.id ? { ...device, serverServices: { ...device.serverServices, DHCP: true } } : device)) }}><label>Pool name<input required aria-label="DHCP pool name" placeholder="Office-LAN" value={dhcpDraft.name} onChange={(event) => setDhcpDraft((draft) => ({ ...draft, name: event.target.value }))} /></label><div className="dhcp-pool-fields"><label>Network<input required aria-label="DHCP network" placeholder="192.168.1.0" value={dhcpDraft.network} onChange={(event) => setDhcpDraft((draft) => ({ ...draft, network: event.target.value }))} /></label><label>Subnet mask<input required aria-label="DHCP subnet mask" placeholder="255.255.255.0" value={dhcpDraft.mask} onChange={(event) => setDhcpDraft((draft) => ({ ...draft, mask: event.target.value }))} /></label><label>Default gateway<input aria-label="DHCP default gateway" placeholder="192.168.1.1" value={dhcpDraft.gateway} onChange={(event) => setDhcpDraft((draft) => ({ ...draft, gateway: event.target.value }))} /></label><label>Starting address<input required aria-label="DHCP starting address" placeholder="192.168.1.100" value={dhcpDraft.startIp} onChange={(event) => setDhcpDraft((draft) => ({ ...draft, startIp: event.target.value }))} /></label></div><button className="desktop-apply-button" type="submit">Add DHCP pool</button></form>{activeDesktop.dhcpPools?.map((pool) => <div className="dhcp-pool-item" key={pool.id}><span><strong>{pool.name}</strong><small>{pool.network} / {pool.mask} · starts {pool.startIp}{pool.gateway ? ` · gateway ${pool.gateway}` : ''}</small></span><button type="button" aria-label={`Remove DHCP pool ${pool.name}`} onClick={() => setDevices((current) => current.map((device) => device.id === activeDesktop.id ? { ...device, dhcpPools: (device.dhcpPools ?? []).filter((item) => item.id !== pool.id) } : device))}><Trash2 size={15} /></button></div>)}</div></section> : <section className="desktop-app-card"><div className="desktop-app-heading"><ServerCog size={22} /><div><h2>{desktopApp}</h2><p>Available in this isolated network lab.</p></div></div><p className="desktop-app-description">{desktopApp === 'Email' ? 'Configure a local mail client for simulated mail services.' : desktopApp === 'MIB Browser' ? 'Inspect simulated SNMP information for connected devices.' : desktopApp === 'Multicast' ? 'Review multicast groups within the current topology.' : 'Collect and review simulated network events from connected devices.'}</p></section>}</div> : <div className="desktop-launcher"><div className="desktop-welcome"><span className="desktop-welcome-kicker">DEVICE DESKTOP</span><h2>{activeDesktop.name}</h2><p>Choose a tool to configure or inspect this device.</p></div><div className="desktop-app-grid">{visibleDesktopApps.map((app) => <button key={app.name} className="desktop-app-launcher" onClick={() => { if (app.name === 'Command Prompt') launchConsole(activeDesktop); else if (app.name === 'Terminal') launchRolloverConsole(activeDesktop); else { setDesktopApp(app.name); setDesktopToolResult(''); setDesktopToolInput(''); if (app.name === 'IP Configuration') setDesktopInterface(activeDesktop.interfaces[0]?.name ?? '') } }}><span className={`desktop-app-icon ${app.tone}`}>{app.icon}</span><span>{app.name}</span></button>)}</div><div className="desktop-footer-note"><ShieldCheck size={14} /> Local simulation · no external network access</div></div>}</section></div>}
+      {activeDesktop && <div className="modal-backdrop desktop-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setDesktopId(null) }}><section className="desktop-window" role="dialog" aria-modal="true" aria-label={`${activeDesktop.name} device desktop`}><header className="desktop-titlebar"><div className="desktop-device-title"><span className="desktop-device-mark"><DeviceGlyph kind={activeDesktop.kind} size={17} /></span><strong>{activeDesktop.name}</strong><span className="desktop-title-divider" /><span>{activeDesktop.kind.toUpperCase()} · {activeDesktop.model}</span></div><div className="desktop-device-meta"><span>MAC 00:50:92:09:55:01</span><button aria-label="Close device desktop" className="icon-button" onClick={() => setDesktopId(null)}><X size={18} /></button></div></header>{desktopApp ? <div className="desktop-app-screen"><div className="desktop-app-toolbar"><button className="desktop-back" onClick={() => { setDesktopApp(null); setDesktopToolResult('') }}>← All applications</button><span>{desktopApp}</span></div>{desktopApp === 'IP Configuration' ? <section className="desktop-app-card"><div className="desktop-app-heading"><Network size={22} /><div><h2>IP Configuration</h2><p>Configure this device&apos;s simulated network interface.</p></div></div><label>Interface<select value={selectedNetInterface?.name ?? ''} onChange={(event) => setDesktopInterface(event.target.value)}>{activeDesktop.interfaces.map((item) => <option key={item.name} value={item.name}>{item.name}</option>)}</select></label>{selectedNetInterface && <><label>IPv4 address<input aria-label="IPv4 address" placeholder="192.168.1.10" value={selectedNetInterface.ip} onChange={(event) => setDevices((current) => current.map((device) => device.id === activeDesktop.id ? { ...device, interfaces: device.interfaces.map((item) => item.name === selectedNetInterface.name ? { ...item, ip: event.target.value } : item) } : device))} /></label><label>Subnet mask<input aria-label="Subnet mask" placeholder="255.255.255.0" value={selectedNetInterface.mask} onChange={(event) => setDevices((current) => current.map((device) => device.id === activeDesktop.id ? { ...device, interfaces: device.interfaces.map((item) => item.name === selectedNetInterface.name ? { ...item, mask: event.target.value } : item) } : device))} /></label>{(activeDesktop.kind === 'PC' || activeDesktop.kind === 'Server') && <label>Default gateway<input aria-label="Default gateway" placeholder="192.168.1.1" value={activeDesktop.gateway} onChange={(event) => setDevices((current) => current.map((device) => device.id === activeDesktop.id ? { ...device, gateway: event.target.value } : device))} /></label>}<div className="desktop-interface-footer"><span className={selectedNetInterface.enabled ? 'interface-enabled' : ''}>{selectedNetInterface.enabled ? 'Interface enabled' : 'Interface disabled'}</span><button className="desktop-apply-button" onClick={() => setDevices((current) => current.map((device) => device.id === activeDesktop.id ? { ...device, interfaces: device.interfaces.map((item) => item.name === selectedNetInterface.name ? { ...item, enabled: !item.enabled } : item) } : device))}>{selectedNetInterface.enabled ? 'Disable interface' : 'Enable interface'}</button></div></>}</section> : ['Ping', 'Traceroute', 'DNS Lookup', 'Web Browser', 'Traffic Generator', 'Telnet / SSH Client'].includes(desktopApp) ? <section className="desktop-app-card"><div className="desktop-app-heading"><Globe size={22} /><div><h2>{desktopApp}</h2><p>Runs against devices and services in this lab only.</p></div></div><form className="desktop-utility-form" onSubmit={runDesktopUtility}><label>{desktopApp === 'DNS Lookup' ? 'Hostname or IPv4 address' : desktopApp === 'Web Browser' ? 'Lab URL' : 'Target hostname or IPv4 address'}<input value={desktopToolInput} onChange={(event) => setDesktopToolInput(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && (event.nativeEvent.isComposing || event.keyCode === 229)) event.preventDefault() }} placeholder={desktopApp === 'Web Browser' ? 'http://server1.lab' : '192.168.1.10 or PC0'} /></label><button className="desktop-apply-button" type="submit">Run {desktopApp}</button></form>{desktopToolResult && <p className="desktop-tool-result" role="status">{desktopToolResult}</p>}</section> : desktopApp === 'WLC Configuration' ? <WlcConfiguration key={activeDesktop.id} settings={activeDesktop.wlc ?? defaultWlcSettings(activeDesktop.hostname)} wlans={activeDesktop.wlans ?? []} accessPoints={wlcAccessPoints} onChange={(changes) => setDevices((current) => current.map((device) => { if (device.id !== activeDesktop.id) return device; const next = { ...device, ...changes }; return changes.wlc ? syncWlcManagement(next, changes.wlc) : next }))} onUpdateAccessPoint={(apId, changes) => setDevices((current) => current.map((device) => { if (device.id !== apId) return device; const apSettings = { ...defaultApSettings, ...device.apSettings }; return { ...device, apSettings: { channel24: changes.channel24 ?? apSettings.channel24, channel5: changes.channel5 ?? apSettings.channel5 }, interfaces: device.interfaces.map((item) => item.name === 'Radio0' && changes.radio24Enabled !== undefined ? { ...item, enabled: changes.radio24Enabled } : item.name === 'Radio1' && changes.radio5Enabled !== undefined ? { ...item, enabled: changes.radio5Enabled } : item) } }))} /> : desktopApp === 'Services' ? <ServerServices serverServices={activeDesktop.serverServices} dhcpPools={activeDesktop.dhcpPools} serviceEntries={activeDesktop.serviceEntries} onChange={(changes) => setDevices((current) => current.map((device) => device.id === activeDesktop.id ? { ...device, ...changes } : device))} /> : desktopApp === 'ServicesLegacy' ? <section className="desktop-app-card server-services-card"><div className="desktop-app-heading"><ServerCog size={22} /><div><h2>Server services</h2><p>Configure services simulated within this network lab.</p></div></div><div className="service-list">{serverServiceNames.map((service) => { const enabled = Boolean(activeDesktop.serverServices?.[service]); return <div className="service-row" key={service}><div><strong>{service}</strong><small>{serviceDescriptions[service]}</small></div><button className={`service-toggle ${enabled ? 'service-enabled' : ''}`} type="button" role="switch" aria-checked={enabled} aria-label={`${service} service`} onClick={() => setDevices((current) => current.map((device) => device.id === activeDesktop.id ? { ...device, serverServices: { ...Object.fromEntries(serverServiceNames.map((name) => [name, false])), ...device.serverServices, [service]: !enabled } } : device))}><span /></button></div> })}</div><div className="dhcp-pools-section"><div className="dhcp-pools-heading"><div><h3>DHCP pools</h3><p>Define address ranges for DHCP clients.</p></div><span>{activeDesktop.dhcpPools?.length ?? 0} POOLS</span></div><form className="dhcp-pool-form" onSubmit={(event) => { event.preventDefault(); const pool = { id: Date.now(), ...dhcpDraft, name: dhcpDraft.name.trim() }; setDevices((current) => current.map((device) => device.id === activeDesktop.id ? { ...device, dhcpPools: [...(device.dhcpPools ?? []), pool] } : device)); setDhcpDraft({ name: '', network: '', mask: '255.255.255.0', gateway: '', startIp: '' }); setDevices((current) => current.map((device) => device.id === activeDesktop.id ? { ...device, serverServices: { ...device.serverServices, DHCP: true } } : device)) }}><label>Pool name<input required aria-label="DHCP pool name" placeholder="Office-LAN" value={dhcpDraft.name} onChange={(event) => setDhcpDraft((draft) => ({ ...draft, name: event.target.value }))} /></label><div className="dhcp-pool-fields"><label>Network<input required aria-label="DHCP network" placeholder="192.168.1.0" value={dhcpDraft.network} onChange={(event) => setDhcpDraft((draft) => ({ ...draft, network: event.target.value }))} /></label><label>Subnet mask<input required aria-label="DHCP subnet mask" placeholder="255.255.255.0" value={dhcpDraft.mask} onChange={(event) => setDhcpDraft((draft) => ({ ...draft, mask: event.target.value }))} /></label><label>Default gateway<input aria-label="DHCP default gateway" placeholder="192.168.1.1" value={dhcpDraft.gateway} onChange={(event) => setDhcpDraft((draft) => ({ ...draft, gateway: event.target.value }))} /></label><label>Starting address<input required aria-label="DHCP starting address" placeholder="192.168.1.100" value={dhcpDraft.startIp} onChange={(event) => setDhcpDraft((draft) => ({ ...draft, startIp: event.target.value }))} /></label></div><button className="desktop-apply-button" type="submit">Add DHCP pool</button></form>{activeDesktop.dhcpPools?.map((pool) => <div className="dhcp-pool-item" key={pool.id}><span><strong>{pool.name}</strong><small>{pool.network} / {pool.mask} · starts {pool.startIp}{pool.gateway ? ` · gateway ${pool.gateway}` : ''}</small></span><button type="button" aria-label={`Remove DHCP pool ${pool.name}`} onClick={() => setDevices((current) => current.map((device) => device.id === activeDesktop.id ? { ...device, dhcpPools: (device.dhcpPools ?? []).filter((item) => item.id !== pool.id) } : device))}><Trash2 size={15} /></button></div>)}</div></section> : <section className="desktop-app-card"><div className="desktop-app-heading"><ServerCog size={22} /><div><h2>{desktopApp}</h2><p>Available in this isolated network lab.</p></div></div><p className="desktop-app-description">{desktopApp === 'Email' ? 'Configure a local mail client for simulated mail services.' : desktopApp === 'MIB Browser' ? 'Inspect simulated SNMP information for connected devices.' : desktopApp === 'Multicast' ? 'Review multicast groups within the current topology.' : 'Collect and review simulated network events from connected devices.'}</p></section>}</div> : <div className="desktop-launcher"><div className="desktop-welcome"><span className="desktop-welcome-kicker">DEVICE DESKTOP</span><h2>{activeDesktop.name}</h2><p>Choose a tool to configure or inspect this device.</p></div><div className="desktop-app-grid">{visibleDesktopApps.map((app) => <button key={app.name} className="desktop-app-launcher" onClick={() => { if (app.name === 'Command Prompt') launchConsole(activeDesktop); else if (app.name === 'Terminal') launchRolloverConsole(activeDesktop); else { setDesktopApp(app.name); setDesktopToolResult(''); setDesktopToolInput(''); if (app.name === 'IP Configuration') setDesktopInterface(activeDesktop.interfaces[0]?.name ?? '') } }}><span className={`desktop-app-icon ${app.tone}`}>{app.icon}</span><span>{app.name}</span></button>)}</div><div className="desktop-footer-note"><ShieldCheck size={14} /> Local simulation · no external network access</div></div>}</section></div>}
 
       {pendingLink && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setPendingLink(null) }}><section className="cable-dialog" role="dialog" aria-modal="true" aria-labelledby="cable-dialog-title"><header className="cable-dialog-header"><div><span className="dialog-kicker">PHYSICAL CONNECTION</span><h2 id="cable-dialog-title">Choose device interfaces</h2></div><button aria-label="Close interface picker" className="icon-button" onClick={() => setPendingLink(null)}><X size={18} /></button></header><p className="cable-dialog-copy">Select a compatible free interface at each end of the {cableType.toLowerCase()}.</p><label>{positionOf(pendingLink.a)?.name ?? 'Device A'} interface<select value={linkInterfaces.a} onChange={(event) => setLinkInterfaces((current) => ({ ...current, a: event.target.value }))}><option value="">Select an available port</option>{availablePorts(pendingLink.a).map((port) => <option key={port}>{port}</option>)}</select></label><label>{positionOf(pendingLink.b)?.name ?? 'Device B'} interface<select value={linkInterfaces.b} onChange={(event) => setLinkInterfaces((current) => ({ ...current, b: event.target.value }))}><option value="">Select an available port</option>{availablePorts(pendingLink.b).map((port) => <option key={port}>{port}</option>)}</select></label>{(!availablePorts(pendingLink.a).length || !availablePorts(pendingLink.b).length) && <p className="cable-dialog-warning">One device has no free compatible interface. Cancel and choose another cable type or device.</p>}<div className="cable-dialog-actions"><button className="secondary-button" onClick={() => setPendingLink(null)}>Cancel</button><button className="primary-button" disabled={!linkInterfaces.a || !linkInterfaces.b} onClick={confirmCable}><Cable size={15} /> Connect devices</button></div></section></div>}
 
-      {activeConsole && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setConsoleId(null) }}><section className="console-window" id="console" role="dialog" aria-modal="true" aria-label={`${activeConsole.name} console`}><div className="console-header"><div className="console-title"><span className="console-led" /><span>{activeConsole.name}</span><span className="console-subtitle">{activeConsole.kind === 'PC' || activeConsole.kind === 'Server' ? 'COMMAND PROMPT' : 'IOS CLI'}</span></div><button aria-label="Close console" className="icon-button" onClick={() => setConsoleId(null)}><X size={18} /></button></div><div className="console-status"><span><span className="live-dot" /> SESSION ACTIVE</span><span>{activeConsole.model}</span><span>LOCAL SIMULATION</span></div><div className="terminal-output" aria-live="polite">{commandLog.map((line, index) => <div key={`${index}-${line}`} className={line.startsWith('%') ? 'terminal-error' : ''}>{line || '\u00a0'}</div>)}</div><form className="terminal-form" onSubmit={runCommand}><span className="terminal-prompt">{activeConsole.kind === 'PC' || activeConsole.kind === 'Server' ? `${activeConsole.hostname}>` : `${activeConsole.hostname}${cliMode === 'user' ? '>' : cliMode === 'interface' ? `(config-if-${currentInterface})#` : cliMode === 'config' ? '(config)#' : '#'}`}</span><input autoFocus aria-label="Enter a Cisco IOS sandbox command" placeholder="Type a command..." value={command} onChange={(event) => setCommand(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && (event.nativeEvent.isComposing || event.keyCode === 229)) event.preventDefault() }} /><button type="submit" aria-label="Run command"><span>RUN</span><Plus size={14} /></button></form><div className="terminal-footer"><span><ShieldCheck size={13} /> Isolated sandbox · no external network access</span><span>Enter ↵ to run</span></div></section></div>}
+      {activeConsole && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setConsoleId(null) }}><section className="console-window" id="console" role="dialog" aria-modal="true" aria-label={`${activeConsole.name} console`}><div className="console-header"><div className="console-title"><span className="console-led" /><span>{activeConsole.name}</span><span className="console-subtitle">{activeConsole.kind === 'PC' || activeConsole.kind === 'Server' ? 'COMMAND PROMPT' : activeConsole.kind === 'WLC' ? 'WIRELESS CLI' : 'IOS CLI'}</span></div><button aria-label="Close console" className="icon-button" onClick={() => setConsoleId(null)}><X size={18} /></button></div><div className="console-status"><span><span className="live-dot" /> SESSION ACTIVE</span><span>{activeConsole.model}</span><span>LOCAL SIMULATION</span></div><div className="terminal-output" aria-live="polite">{commandLog.map((line, index) => <div key={`${index}-${line}`} className={line.startsWith('%') ? 'terminal-error' : ''}>{line || '\u00a0'}</div>)}</div><form className="terminal-form" onSubmit={runCommand}><span className="terminal-prompt">{cliPrompt(activeConsole, cliMode, currentInterface)}</span><input autoFocus aria-label={activeConsole.kind === 'WLC' ? 'Enter a wireless controller sandbox command' : 'Enter a Cisco IOS sandbox command'} placeholder="Type a command..." value={command} onChange={(event) => setCommand(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && (event.nativeEvent.isComposing || event.keyCode === 229)) event.preventDefault() }} /><button type="submit" aria-label="Run command"><span>RUN</span><Plus size={14} /></button></form><div className="terminal-footer"><span><ShieldCheck size={13} /> Isolated sandbox · no external network access</span><span>Enter ↵ to run</span></div></section></div>}
 
       <footer className="status-bar"><span><Activity size={13} /> All systems operational</span><span>NETLAB SANDBOX <b>·</b> SESSION LOCAL</span><span><span className="live-dot" /> Ready</span></footer>
     </main>
